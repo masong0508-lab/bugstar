@@ -301,8 +301,42 @@ static void place_habitat(PObj *o, int kind, int minr, int maxr){
     }
     o->alive=0; // a drowned or built-over grove must not block movement
 }
+/* A required destination must never be culled by the decoration water
+   filter. Repair only unsafe positions, without advancing the world RNG. */
+static int surface_goal_kind(int kind){
+    return kind==O_DOOR||kind==O_CAGE||kind==O_BASE||kind==O_SHRINE;
+}
+static int surface_goal_safe(int self,s32 x,s32 y){
+    int tx=(x>>15)&HMASK,ty=(y>>15)&HMASK;
+    int i=ty*HW+tx,c=cmap[i];
+    if(hm_at(x,y)<water_lv||hfine[i]<water_lv||(c>=BLD_B&&c<BLD_B+8))return 0;
+    for(int j=0;j<NPO;j++)if(j!=self&&po[j].alive&&(surface_goal_kind(po[j].kind)||po[j].kind==O_SHIP)){
+        s32 dx=wrapd(x-po[j].x),dy=wrapd(y-po[j].y);
+        if((dx<0?-dx:dx)+(dy<0?-dy:dy)<(1<<16))return 0;
+    }
+    return 1;
+}
+static int surface_goal_repair(int i){
+    PObj *o=&po[i];
+    if(surface_goal_safe(i,o->x,o->y))return 1;
+    int ox=(o->x>>16)&TMASK,oy=(o->y>>16)&TMASK;
+    /* First preserve the locality of the destination. If surrounded by
+       water/buildings, fall back to the clear area near the ship. */
+    for(int phase=0;phase<2;phase++){
+        int cx=phase?64:ox,cy=phase?64:oy;
+        int low=phase?2:0,high=phase?8:6;
+        for(int d=low;d<=high;d++)for(int dy=-d;dy<=d;dy++)for(int dx=-d;dx<=d;dx++){
+            if(dx!=-d&&dx!=d&&dy!=-d&&dy!=d)continue;
+            s32 x=(((cx+dx)&TMASK)<<16)+0x8000,y=(((cy+dy)&TMASK)<<16)+0x8000;
+            if(surface_goal_safe(i,x,y)){o->x=x;o->y=y;return 1;}
+        }
+    }
+    return 0; /* keep the object alive even on an extreme terrain seed */
+}
+static void ore_nav_reset(void);
 static char tdbg[40];
 static void new_planet(void){
+    ore_nav_reset();
     water_lv = endless ? 30+wr(60) : (zone==1 ? 100 : zone==0||zone==3 ? 70 : zone==5 ? 10 : 45);
     if(endless){ switch(wd.cls){ case PC_OCEAN: water_lv=86+wr(6); break; case PC_DESERT: water_lv=0; break; case PC_MOUNTAIN: water_lv=20+wr(20); break;
         case PC_DEATH: water_lv=45+wr(20); break;
@@ -342,7 +376,8 @@ static void new_planet(void){
     }
     city_people(&k); planet_life(&k); pq_type=0; pq_done=0; race_on=0; kart_on=0; kart_won=0; race_best=0; kart_reset();
     while(k<NPO){ place(&po[k],(k&1)?O_PEBBLE:O_TUFT,3,64); k++; }
-    for(int i=0;i<NPO;i++) if(po[i].alive && po[i].kind!=O_SHIP && (po[i].kind<O_MARKET || (po[i].kind>=O_FOSSIL && po[i].kind<=O_CRIT)) && hm_at(po[i].x,po[i].y)<water_lv){ po[i].x+=1<<16; if(hm_at(po[i].x,po[i].y)<water_lv) po[i].alive = po[i].kind<=O_CAGE ? 1 : 0; }
+    for(int i=0;i<NPO;i++) if(po[i].alive && surface_goal_kind(po[i].kind)) surface_goal_repair(i);
+    for(int i=0;i<NPO;i++) if(po[i].alive && po[i].kind!=O_SHIP && !surface_goal_kind(po[i].kind) && (po[i].kind<O_MARKET || (po[i].kind>=O_FOSSIL && po[i].kind<=O_CRIT)) && hm_at(po[i].x,po[i].y)<water_lv){ po[i].x+=1<<16; if(hm_at(po[i].x,po[i].y)<water_lv) po[i].alive = po[i].kind<=O_CAGE ? 1 : 0; }
     for(int i=0;i<NPO;i++) if(po[i].alive && po[i].kind==O_ROCK && ore_of(po[i].x,po[i].y)>=0 && ore_mined_recently(ore_id(po[i].x,po[i].y))) po[i].alive=0;      // veins you mined lately are still empty (the list holds the last 16, so they regrow as you mine others)
     ppx=64<<16; ppy=64<<16; cam_h = ground_h(ppx,ppy)+CAM_UP; facing=1; prompt_k=-2;
 #ifdef TEST_CITY
@@ -386,8 +421,14 @@ __attribute__((noinline)) static int bld_face(int px,int py,int qx,int qy,s32 vx
     if(px!=qx && py==qy) return 0; if(py!=qy && px==qx) return 1; s32 ax=vx<0?-vx:vx, ay=vy<0?-vy:vy; return ay>ax; }
 __attribute__((noinline)) static int rise_of(int h,int cL){ return (h-cL)*g_hs*CITY_K; }
 __attribute__((noinline)) static int street_ix(int ix, s32 mx, s32 my){                                          // streets: shadowed under the walls and along the kerb; a plaza: contact shadow and a pale kerb
+    int fx=(mx>>11)&15,fy=(my>>11)&15;
+    /* Neither kerbs nor wall shadows can reach the center of a texel.
+       Avoid four map reads and the city-tech lookup on interior samples. */
+    if(ix==74){if(fx>=4&&fx<12&&fy>=4&&fy<12)return ix;}
+    else if(ix==80||ix==81){if(fx>=5&&fx<11&&fy>=5&&fy<11)return ix;}
+    else return ix;
     int tx=(mx>>15)&HMASK, ty=(my>>15)&HMASK, tr=(tx+1)&HMASK, tl=(tx-1)&HMASK, td=(ty+1)&HMASK, tu=(ty-1)&HMASK;
-    int cr=cmap[ty*HW+tr], cl=cmap[ty*HW+tl], cd=cmap[td*HW+tx], cu=cmap[tu*HW+tx], fx=(mx>>11)&15, fy=(my>>11)&15;
+    int cr=cmap[ty*HW+tr], cl=cmap[ty*HW+tl], cd=cmap[td*HW+tx], cu=cmap[tu*HW+tx];
     #define ISB(q) ((q)>=BLD_B && (q)<BLD_B+8)
     if(ix==74){ int ke=(ISB(cr)&&fx>=12)||(ISB(cl)&&fx<4)||(ISB(cd)&&fy>=12)||(ISB(cu)&&fy<4);
         int yk=((cr==80||cr==81)&&fx>=14)||((cl==80||cl==81)&&fx<2)||((cd==80||cd==81)&&fy>=14)||((cu==80||cu==81)&&fy<2);
@@ -441,7 +482,7 @@ IWRAM static void render_planet(volatile u16 *pg){
                 if(i<NEAR_STEPS && ix>=GND_B+1 && ix<GND_B+15) ix += gtex[(((my>>11)&15)<<4)|((mx>>11)&15)];    // grass texture up close
                 if(g_fog && i>=g_nst-6) ix=SKY_B+7-((g_nst-i)>>1);                                // FOG: the far ground fades into the mist
                 if(ix<GND_B && ((((c+sparkle)*7+i*3)&31)==0)) ix=WAT_B+7;              // sparkles on the water
-                if(i<NEAR_STEPS && (ix==74||ix==75||ix==80||ix==81)) ix=street_ix(ix,mx,my);          // the PC look for streets (shadow under walls, kerbs)
+                if(i<NEAR_STEPS && (ix==74||ix==80||ix==81)) ix=street_ix(ix,mx,my);          // the PC look for streets (shadow under walls, kerbs)
                 u16 p2=ix|(ix<<8);
                 int y0 = y<18 ? 18 : y;
                 if(ix>=BLD_B && ix<BLD_B+8 && ytop-y0>3){                                // a building (the PC look): lit face and shaded face, roof lip, shopfront, slab lines, floors of real height with punched windows or glass ribbons, sills, mullions, sky mirrored in the panes
@@ -466,10 +507,19 @@ static u32 phud_sig=0;
 static void kw_topbar(void);
 static void planet_hud(void){
     phud_sig=hud_sig(); if(kw_mode){ kw_topbar(); return; }
-    char b[28]; scpy(b,world_name());
+    char b[28], badge[16]; txt_copy(b,sizeof b,world_name());
 #ifdef TEST_HASH
-    scpy(b,th_str);
-#endif if(zone_cleared && !endless){ scat(b," T"); ncat(b,tiers[TZ]+1); } else if(hellw()){ scat(b," H"); ncat(b,hell_tier()); }
+    txt_copy(b,sizeof b,th_str);
+#endif
+    badge[0]=0;
+    if(zone_cleared && !endless){ txt_copy(badge,sizeof badge," T"); txt_number(badge,sizeof badge,tiers[TZ]+1); }
+    else if(hellw()){ txt_copy(badge,sizeof badge," H"); txt_number(badge,sizeof badge,hell_tier()); }
+    if(badge[0]){
+        int room=(int)sizeof b-textlen(badge)-1;
+        if(room<0) room=0;
+        if(textlen(b)>room) b[room]=0;
+        txt_append(b,sizeof b,badge);
+    }
     draw_hud_safe(b);
 }
 static void show_msg(const char *s){ int n=0; while(s[n] && n<39){ msg[n]=s[n]; n++; } msg[n]=0; msg_timer = n ? 150*xo_v(XO_MSGT)/100 : 0; }
@@ -527,7 +577,7 @@ static void sky_bodies(volatile u16 *pg){
         int cx=sky_col(az), ddm=((az-sun_az)%120+120)%120; if(ddm>=60) ddm-=120;
         int rc = onmoon ? 9 : 2+(int)((h>>20)%3u);
         int cy = onmoon ? hz-40 : (k==0 ? (wd.hour==1?hz-14:wd.hour==2?hz-34:hz-22-(int)((h>>8)&3)) : hz-26-(k*9)%30);
-        cy += (int)((sinx((int)((T*3u/(u32)(per>>5+1))&255))*3)>>14);
+        cy += (int)((sinx((int)((T*3u/(u32)((per>>5)+1))&255))*3)>>14);
         sky_disc(pg,cx,cy,rc,ddm, onmoon?90:91, onmoon?93:92, 0); }
 }
 static void weird_frame(int n){
@@ -590,6 +640,7 @@ static int scan_vein(void){                                // the highest tier v
 // It costs nothing per screen column: the veins near you are listed once every half second, and each frame draws a 30x30 panel and at most OM_N dots.
 #define OM_N 40
 static u8 om_i[OM_N]; static u8 om_n; static int om_t=-999;
+static void ore_nav_reset(void){scan_i=-1;om_n=0;om_t=-999;}
 static const u8 om_col[NORE]={0,0,0,0, C_GREY,C_RED,C_CYAN,C_GOLD,C_DRED,C_WHITE,C_GREEN,C_UNIQ};      // iron grey, copper red, ice quartz cyan, sulfur gold, obsidian dark red, calcite white, scrap green, voidsteel purple
 static void oremap_list(void){ om_n=0; om_t=frames;
     for(int i=0;i<NPO && om_n<OM_N;i++) if(po[i].alive && po[i].kind==O_ROCK){ s32 dx=wrapd(po[i].x-ppx), dy=wrapd(po[i].y-ppy); if(dx>(20<<16)||dx<-(20<<16)||dy>(20<<16)||dy<-(20<<16)) continue; if(ore_of(po[i].x,po[i].y)>=0) om_i[om_n++]=(u8)i; } }
@@ -703,11 +754,13 @@ static void planet_frame(void){
             case O_RUIN: if(!po[best].hp){ show_msg("THE STONES ARE QUIET NOW"); break; } { oam_hide_all(); oam_flush(); ruin_visit(VISPG,&po[best]); planet_hud(); p_last=vbl_count; return; }
             case O_FOSSIL: { PObj *o=&po[best]; sfx(12); mine_t=8; if(--o->hp>0){ char b[40]; scpy(b,"DIG... "); ncat(b,o->hp); scat(b," MORE"); show_msg(b); break; }
                 o->alive=0; st_mined++; gain_xp(4+dlv()); if(cargo_n()<cargo_cap+ship_hold_bonus()){ cargo[7]++; show_msg("A FOSSIL! +1 RELIC IN THE HOLD"); } else { gold+=20; show_msg("A FOSSIL! HOLD FULL, SO: +20G"); }
-                if(rndi(3)==0){ Gear g={IT_SHELL,(u8)rndi(4),0,0,0,(u8)dlv()}; add_gear(g); show_msg("OLD BONES... AND AN OLD SHELL!"); } sfx(6); if(pq_type==3){ pq_have++; job_tick(); } if(relic_roll(150)){ planet_hud(); p_last=vbl_count; return; } break; }
+                if(rndi(3)==0){ Gear g={IT_SHELL,(u8)rndi(4),0,0,0,(u8)dlv()};
+                    if(add_or_credit(g,10)) show_msg("OLD BONES... AND AN OLD SHELL!");
+                    else show_msg("BAG FULL. BONUS SHELL = +10G"); } sfx(6); if(pq_type==3){ pq_have++; job_tick(); } if(relic_roll(150)){ planet_hud(); p_last=vbl_count; return; } break; }
             case O_BEETLE: { PObj *o=&po[best]; sfx(0); mine_t=6; s32 dx=wrapd(o->x-ppx), dy=wrapd(o->y-ppy); o->x=(o->x+dx*2)&((TW<<16)-1); o->y=(o->y+dy*2)&((TW<<16)-1); invuln=20;
                 if(--o->hp>0){ char b[40]; scpy(b,"BITE! THE BEETLE HAS "); ncat(b,o->hp); scat(b," LEFT"); show_msg(b); break; }
                 o->alive=0; gold+=12+dlv()*3; gain_xp(8+dlv()*2); st_kills[2]++; show_msg("BEETLE DOWN! +GOLD"); sfx(9); if(pq_type==2){ pq_have++; job_tick(); } if(relic_roll(250)){ planet_hud(); p_last=vbl_count; return; } break; }
-            case O_CRIT: { PObj *o=&po[best]; Species *p=&spc[o->var]; sfx(0); mine_t=6; invuln=12; s32 dx=wrapd(o->x-ppx), dy=wrapd(o->y-ppy); o->x=(o->x+dx)&((TW<<16)-1); o->y=(o->y+dy)&((TW<<16)-1); ctim[o->var]=0;
+            case O_CRIT: { PObj *o=&po[best]; Species *p=&spc[o->var]; sfx(0); mine_t=6; invuln=12; s32 dx=wrapd(o->x-ppx), dy=wrapd(o->y-ppy); o->x=(o->x+dx)&((TW<<16)-1); o->y=(o->y+dy)&((TW<<16)-1); ctim[best]=0;
                 if(--o->hp>0){ char b[40]; scpy(b,p->temper==1?"IT LOOKS HURT. AND CONFUSED":"THE "); if(p->temper!=1){ scat(b,p->name); scat(b," SQUEAKS"); } show_msg(b); break; }
                 o->alive=0; p->pop=crit_count(o->var); eat(12); gain_xp(5+dlv()); char b[40]; scpy(b,"CAUGHT A "); scat(b,p->name); scat(b,". FOOD +12. "); ncat(b,p->pop); scat(b," LEFT"); show_msg(b); sfx(9);
                 if(pq_type==6 && o->var==0){ pq_have++; job_tick(); } break; }
@@ -718,24 +771,32 @@ static void planet_frame(void){
                       if(!o->var){ o->var=1; o->hp=(u8)ore_hits(ore); }
                       if(timed && o->hp>1) o->hp--;                                                  // a TIMED bite counts double                              // (the first bite works out how many it needs with your tool)
                       if(--o->hp>0){ char b[40]; scpy(b,timed?"WELL TIMED! ":""); scat(b,ore_def[ore].name); scat(b," VEIN: "); ncat(b,o->hp); scat(b," MORE"); show_msg(b); break; }
-                      o->alive=0; ore_mark_mined(ore_id(o->x,o->y)); int tt=ore_tool_eff(), n=1+rndi(2)+(tt>=2)+(cur_moon?1:0)+(hellw()?hell_tier()/4:0)+(cur_rock==4?3 : cur_rock==2?1 : 0); n+=dlv()/10; int oq=ore_quality(o->x,o->y); n=ore_qn(n,oq); int mg=ore_mega(o->x,o->y); if(mg){ n=n*3+2; if(oq<2) oq=2; } if(pq_type==7){ pq_have++; job_tick(); }
-                      int got=ore_add_q(ore,n,oq); st_mined+=n; ml_add(ore,got); if(pq_type==10 && ore==pq_ore) pq_have=ore_n[ore]; ach_check(); gain_xp(3+dlv()+ore_def[ore].tier*2);
-                      char b[44]; scpy(b,mg?"MEGA! +":"+"); ncat(b,got); scat(b," "); scat(b,oq_name[oq]); scat(b,ore_def[ore].name); scat(b," ORE  BAG "); ncat(b,ore_n[ore]); show_msg(b); sfx(7);
+                      int tt=ore_tool_eff(), oq, mg;
+                      int bonus=(tt>=2)+(cur_moon?1:0)+(hellw()?hell_tier()/4:0)+(cur_rock==4?3 : cur_rock==2?1 : 0)+dlv()/10;
+                      int n=ore_vein_yield(o->x,o->y,bonus,&oq,&mg), got=ore_harvest(ore,n,oq);
+                      if(!got){ o->hp=1; show_msg("ORE BAG FULL. SELL OR SMELT SOME"); sfx(4); break; }
+                      o->alive=0; ore_mark_mined(ore_id(o->x,o->y)); if(pq_type==7){ pq_have++; job_tick(); }
+                      st_mined+=got; ml_add(ore,got); if(pq_type==10 && ore==pq_ore) pq_have=ore_n[ore]; ach_check(); gain_xp(3+dlv()+ore_def[ore].tier*2);
+                      char b[44]; txt_copy(b,sizeof b,mg?"MEGA! +":"+"); txt_number(b,sizeof b,got); txt_append(b,sizeof b," "); txt_append(b,sizeof b,oq_name[oq]); txt_append(b,sizeof b,ore_def[ore].name); txt_append(b,sizeof b," ORE"); show_msg(b); sfx(7);
                       if(cur_rock==4 && rndi(5)==0){ hurt(2); show_msg("CRACK! SHARDS HIT YOU"); sfx(4); }          // a crystal rock is brittle
                       break; } }
                 if(timed && o->hp>1) o->hp--;
                 if(holding(TL_PICK)) o->hp=1;                                                    // the pickaxe: one hit
                 if(--o->hp>0){ char b[40]; scpy(b,timed?"WELL TIMED! ":""); scat(b,node_name[t]); scat(b,": "); ncat(b,o->hp); scat(b," MORE"); show_msg(b); break; }
+                if(cargo_n()>=cargo_cap+ship_hold_bonus()){ o->hp=1; show_msg("HOLD FULL! SELL GOODS AT A STATION"); sfx(4); break; }
                 o->alive=0; int g=node_good[t], n=1+rndi(2)+(rndi(4)==0)+(holding(TL_PICK)?1:0)+(cur_moon?1:0)+(hellw()?hell_tier()/3:0)+(cur_rock==4?2:0); if(pq_type==7){ pq_have++; job_tick(); }
                 if(relic_roll(400)){ planet_hud(); p_last=vbl_count; return; }
-                if(cargo_n()>=cargo_cap+ship_hold_bonus()){ show_msg("HOLD FULL! SELL GOODS AT A STATION"); break; }
                 int room=cargo_cap+ship_hold_bonus()-cargo_n(); if(n>room) n=room; cargo[g]+=n; st_mined+=n; ach_check(); gain_xp(2+dlv());
                 char b[40]; scpy(b,"+"); ncat(b,n); scat(b," "); scat(b,goods[g]); scat(b,"  HOLD "); ncat(b,cargo_n()); scat(b,"/"); ncat(b,cargo_cap+ship_hold_bonus()); show_msg(b); sfx(7);
                 break; }
             case O_PLANT: { po[best].alive=0; int r=rndi(10); if(pq_type==9){ pq_have++; job_tick(); }
                 if(r<5){ eat(15); show_msg("NIBBLED A LEAF. FOOD +15"); sfx(11); }
-                else if(r<8){ Gear g={IT_BERRY,(u8)rndi(8),0,0,0,0}; if(add_gear(g)) show_msg("FOUND A BERRY IN THE LEAVES"); }
-                else if(r<9){ Gear g={IT_SEED,(u8)rndi(6),0,0,0,0}; if(add_gear(g)) show_msg("FOUND A SEED"); }
+                else if(r<8){ Gear g={IT_BERRY,(u8)rndi(8),0,0,0,0};
+                    if(add_or_credit(g,5)) show_msg("FOUND A BERRY IN THE LEAVES");
+                    else show_msg("BAG FULL. BERRY = +5G"); }
+                else if(r<9){ Gear g={IT_SEED,(u8)rndi(6),0,0,0,0};
+                    if(add_or_credit(g,5)) show_msg("FOUND A SEED");
+                    else show_msg("BAG FULL. SEED = +5G"); }
                 else { gold+=2+dlv(); show_msg("A SHINY PEBBLE! +GOLD"); sfx(7); }
                 break; }
         }
@@ -881,7 +942,7 @@ sprites:;
             if(sp->size==0 && m>2) m-=2; if(sp->size==2 && m<27) m+=2; if(WL(MW_GIANTS)){ m+=2+WL(MW_GIANTS)/3; if(m>27) m=27; }
             if(WL(MW_GHOSTS) && (((frames>>3)+order[k])%(2+(25-WL(MW_GHOSTS))/5))==0) continue; }                   // GHOSTS: creatures blink out
         if(WL(MW_JUNGLE) && (o->kind==O_PLANT || (o->kind>=O_TREE && o->kind<=O_FLOWER) || o->kind==O_TUFT)){ m+=WL(MW_JUNGLE)/3; if(m>27) m=27; }   // JUNGLE: giant plants
-        if(o->kind==O_LOCAL) tl = o->var ? T_LOCAL2 : T_LOCAL1;
+        if(o->kind==O_LOCAL) tl = (o->var&1) ? T_LOCAL2 : T_LOCAL1;
         s32 sc=8+m*4;                                                                  // the scale actually drawn: feet are placed from THIS (they used the pre-resize scale before)
         int w=w_of[o->kind], h=h_of[o->kind];
         int cy=sy - (sc*h)/128;

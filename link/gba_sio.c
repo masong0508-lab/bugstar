@@ -3,7 +3,9 @@
  * Compiled separately from the solo ROM until IRQ + actual emulator tests.
  * NO heap, framebuffers, save mutation, sound timer or busy-waiting. */
 #include "gba_sio.h"
+#ifndef REG16
 #define REG16(a) (*(volatile uint16_t *)(a))
+#endif
 #define SIO_MULTI0 REG16(0x04000120u)
 #define SIO_MULTI1 REG16(0x04000122u)
 #define SIO_CNT    REG16(0x04000128u)
@@ -87,8 +89,9 @@ void gba_sio_tick(uint16_t tick){
         w=irq_word;word_pending=0;has_word=1;
     }
     if(has_word){
-        if(w!=0xFFFFu)accept_word(w,tick);
-        else rx_n=0; /* no first slave connected; never trust as a packet */
+        /* The packet header and CRC reject idle lines. 0xFFFF is also
+         * a valid tick, seed half or CRC inside a received packet. */
+        accept_word(w,tick);
         if(++tx_i==GBAL_WORDS)prepare(tick);
     }
     SIO_SEND=tx[tx_i];

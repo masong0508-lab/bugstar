@@ -6,12 +6,14 @@ on:
       - 'link/gba_link*'
       - 'link/gba_sio*'
       - 'tests/gba_link_test.c'
+      - 'tests/gba_sio_words_test.c'
       - '.github/workflows/gba-link.yml'
   pull_request:
     paths:
       - 'link/gba_link*'
       - 'link/gba_sio*'
       - 'tests/gba_link_test.c'
+      - 'tests/gba_sio_words_test.c'
       - '.github/workflows/gba-link.yml'
   workflow_dispatch:
 
@@ -29,6 +31,9 @@ jobs:
           gcc -std=c99 -O1 -Wall -Wextra -Werror -fsanitize=undefined \
             tests/gba_link_test.c link/gba_link.c -o /tmp/gba_link_test
           /tmp/gba_link_test
+          gcc -std=c99 -O1 -Wall -Wextra -Werror -fsanitize=undefined \
+            tests/gba_sio_words_test.c link/gba_link.c -o /tmp/gba_sio_words
+          /tmp/gba_sio_words
       - name: Cross-compile real GBA SIO register driver without linking solo ROM
         run: |
           export PATH=/opt/devkitpro/devkitARM/bin:$PATH

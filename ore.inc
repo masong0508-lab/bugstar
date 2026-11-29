@@ -79,7 +79,16 @@ static void sm_load(void){ SmSave s; SmExt x; sm_reset(); sram_read(slot_base(cu
 static int sm_have(int kind, int i){ return kind==0 ? ore_n[i] : sm_n[i]; }           // kind 0 reads the ore bag, the rest read the stock
 static int sm_batches(int r){ const Recipe *q=&sm_rec[r]; int k=q->kind?1:0; int m=sm_have(k,q->a)/q->na; if(q->nb){ int m2=sm_have(k,q->b)/q->nb; if(m2<m) m=m2; } return m; }   // how many times you could make it now
 static int sm_ready(void){ return sm_job && (s32)(play_secs()-sm_done)>=0; }           // a smelt has finished
-static int sm_collect(void){ if(!sm_ready()) return 0; int out=sm_rec[sm_job-1].out, got=sm_jn; int v=sm_n[out]+got; sm_n[out]= v>9999?9999:(u16)v; sm_job=0; sm_jn=0; return got; }
+static int sm_room(int out){ return sm_n[out]<9999 ? 9999-sm_n[out] : 0; }             // free stock slots; never consume inputs for an overfull result
+static int sm_collect(void){
+    if(!sm_ready()) return 0;
+    int out=sm_rec[sm_job-1].out, got=sm_jn, room=sm_room(out);
+    if(got>room) got=room;
+    if(!got) return 0;                       // keep an old queued job until space is freed
+    sm_n[out]+=(u16)got; sm_jn-=(u8)got;
+    if(!sm_jn){ sm_job=0; sm_done=0; }
+    return got;                              // report only what actually reached stock
+}
 static int sm_left(void){ if(!sm_job) return 0; s32 d=(s32)(sm_done-play_secs()); return d>0?d:0; }
 // ---- price drift: every 5 play-minutes each ore and bar moves its price by up to 20% either way (a hash of the time slot, so nothing needs saving)
 static int px_drift(int id, int base){ u32 h=hmix((u32)(play_secs()/300)*2654435761u ^ (u32)id*0x9E3779B1u); int pc=80+(int)((h>>8)%41); int v=base*pc/100; return v<1?1:v; }
@@ -122,10 +131,15 @@ static void ore_reset(void){ ship_pts=0; for(int i=0;i<NSK;i++) ship_rk[i]=0; fo
 static void ore_save(void){ gr_save(); sr_save(); OreSave s; memset(&s,0,sizeof s); s.magic=0x3145524Fu; s.ver=1; s.tool=ore_tool; s.ring_i=ore_ring_i;
     for(int i=0;i<NORE;i++) s.n[i]=ore_n[i]; for(int i=0;i<ORE_RING;i++) s.ring[i]=ore_ring[i];
     s.sum=fnv(&s,sizeof s-4); sram_write(slot_base(cur_slot)+ORE_OFF,&s,sizeof s); sm_save(); ml_save(); belt_save(); }
-static void ore_load(void){ OreSave s; ore_reset(); sm_load(); gr_load(); sr_load(); ml_load(); belt_load(); sram_read(slot_base(cur_slot)+ORE_OFF,&s,sizeof s);
+static void ore_load(void){ OreSave s; ore_reset(); sm_load(); sr_load(); ml_load(); belt_load(); sram_read(slot_base(cur_slot)+ORE_OFF,&s,sizeof s);
     if(s.magic!=0x3145524Fu || s.sum!=fnv(&s,sizeof s-4) || s.ver!=1) return;           // no block (an old save) or a damaged one: an empty bag
     ore_tool = s.tool<=3 ? s.tool : 0; ore_ring_i = s.ring_i<ORE_RING ? s.ring_i : 0;
-    for(int i=0;i<NORE;i++) ore_n[i]=s.n[i]; for(int i=0;i<ORE_RING;i++) ore_ring[i]=s.ring[i]; }
+    for(int i=0;i<NORE;i++) ore_n[i]=s.n[i]>9999 ? 9999 : s.n[i];
+    for(int i=0;i<ORE_RING;i++) ore_ring[i]=s.ring[i];
+    // The grade block is a subset of the ore bag: load the counts FIRST.
+    // Previously gr_load()->ore_fix() saw an empty bag and erased every rich
+    // and pristine grade on each reload, silently reducing the sale price.
+    gr_load(); }
 static int ore_add(int o, int n){ if(o<0||o>=NORE||n<=0) return 0; int v=ore_n[o]+n; if(v>9999) v=9999; int got=v-ore_n[o]; ore_n[o]=(u16)v; return got; }   // returns how many fit
 static int ore_add_q(int o, int n, int q){ int got=ore_add(o,n); if(got>0 && o>=4){ if(q==2) ore_rich[o]+=(u16)got; else if(q==3) ore_prist[o]+=(u16)got; ore_fix(o); } return got; }      // q: the vein's grade (0 poor, 1 plain, 2 rich, 3 pristine)
 static void ore_clear_sold(void){ for(int i=4;i<NORE;i++){ ore_n[i]=0; ore_rich[i]=0; ore_prist[i]=0; } }
@@ -149,8 +163,39 @@ static const char *const oq_name[4]={"POOR ","","RICH ","PRISTINE "};
 static int ore_quality(s32 ox, s32 oy){ int r=(int)((hmix(ore_id(ox,oy)*0x2545F491u+wd.tseed)>>12)%100); return r<25?0 : r<80?1 : r<95?2 : 3; }
 static int ore_mega(s32 ox, s32 oy){ return (int)((hmix(ore_id(ox,oy)*0x7FEB352Du+wd.tseed*3+77)>>9)%40)==0; }      // about 1 vein in 40 is a MEGADEPOSIT: three times the ore, never poor
 static int ore_qn(int n, int q){ if(q==0) return n>1?n-1:1; if(q==2) return n+1; if(q==3) return n*2; return n; }
+// A deposit's grade and base yield are stable across repeated extraction
+// attempts. No input RNG is consumed when a bag is too full.
+static int ore_vein_yield(s32 x, s32 y, int bonus, int *grade, int *mega){
+    int q=ore_quality(x,y), mg=ore_mega(x,y);
+    int n=ore_qn(1+(int)(hmix((u32)ore_id(x,y)*0x9E3779B1u+0x41C64E6Du)&1u)+bonus,q);
+    if(mg){ n=n*3+2; if(q<2) q=2; }
+    *grade=q; *mega=mg; return n;
+}
+// Player extraction is all-or-nothing; other callers can still use the
+// partial ore_add_q API. Leave the vein untouched when the whole yield
+// won't fit, including the rich/pristine parts of the stack.
+static int ore_harvest(int ore,int n,int q){
+    if(ore<4 || ore>=NORE || n<=0 || n>9999-(int)ore_n[ore]) return 0;
+    return ore_add_q(ore,n,q);
+}
+/* Most ore queries in a frame share the same habitat and maximum tier.
+   Cache the exact ordered candidates for ordinary and rare-bearing veins.
+   A key change rebuilds both arrays; the position hash is still per vein. */
+EW static u8 ore_candidates[2][NORE],ore_candidate_n[2];
+static int ore_cache_hab=-1,ore_cache_tier=-1;
+static int ore_pick_cached(int hab,int maxt,u32 h){
+    if(ore_cache_hab!=hab||ore_cache_tier!=maxt){
+        ore_cache_hab=hab;ore_cache_tier=maxt;
+        ore_candidate_n[0]=ore_candidate_n[1]=0;
+        for(int i=4;i<NORE;i++)if((ore_hab[i]&hab)&&ore_def[i].tier<=maxt){
+            ore_candidates[1][ore_candidate_n[1]++]=(u8)i;
+            if(ore_hab[i]!=32)ore_candidates[0][ore_candidate_n[0]++]=(u8)i;
+        }
+    }
+    int rare=(h&7)==0,n=ore_candidate_n[rare];
+    return n?ore_candidates[rare][(h>>8)%n]:4;
+}
 static int ore_of(s32 ox, s32 oy){      // -1: a plain crystal rock (goods, as before). Otherwise the ore this rock is a vein of
     u32 h=ore_id(ox,oy)*2654435761u+wd.tseed; if((int)((h>>16)%100)<(cur_rock ? 15 : 35)) return -1;      // (a belt rock is mostly vein)
-    int maxt=2+dlv()/6+(cur_moon?1:0)+(hellw()?2:0)+(cur_rock==2?2:0); if(maxt>6) maxt=6; int hab=ore_habitat(), cand[NORE], n=0;
-    for(int i=4;i<NORE;i++) if((ore_hab[i]&hab) && ore_def[i].tier<=maxt && (ore_hab[i]!=32 || (h&7)==0)) cand[n++]=i;       // (the rare one turns up in one vein in eight)
-    return n ? cand[(h>>8)%n] : 4; }
+    int maxt=2+dlv()/6+(cur_moon?1:0)+(hellw()?2:0)+(cur_rock==2?2:0); if(maxt>6) maxt=6;
+    return ore_pick_cached(ore_habitat(),maxt,h); }

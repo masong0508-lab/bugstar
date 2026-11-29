@@ -14,6 +14,7 @@
 #include <windows.h>
 #else
 #include <sys/mman.h>
+#include <unistd.h>
 #endif
 #include "pc_hw.h"
 #include "shipr/shipr.h"
@@ -57,7 +58,13 @@ static int map_at(uint32_t a, size_t n){
       if(!p||(uintptr_t)p!=a) p=VirtualAlloc((void*)(uintptr_t)a,n,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE); if(!p||(uintptr_t)p!=a){ pc_map_fail_addr=a; pc_map_fail_err=GetLastError(); fprintf(stderr,"pc_hw: cannot map %08x (windows error %lu)\n",a,pc_map_fail_err); { MEMORY_BASIC_INFORMATION mi; if(VirtualQuery((void*)(uintptr_t)a,&mi,sizeof mi)) fprintf(stderr,"  there: base %p alloc-base %p size %lx state %lx type %lx\n",mi.BaseAddress,mi.AllocationBase,(unsigned long)mi.RegionSize,(unsigned long)mi.State,(unsigned long)mi.Type); } return 0; } return 1; }
 #else
     void *p = mmap((void*)(uintptr_t)a, n, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE, -1, 0);
-    if(p!=MAP_FAILED && (uintptr_t)p!=a){ munmap(p,n); p=MAP_FAILED; }      // an old kernel ignores MAP_FIXED_NOREPLACE and may give another address: do not keep it
+#ifdef PC_ANDROID
+    // Some old kernels reject MAP_FIXED_NOREPLACE instead of ignoring it.
+    // A plain address hint is safe: accept ONLY the exact returned address.
+    if(p==MAP_FAILED && errno==EINVAL)
+        p=mmap((void*)(uintptr_t)a,n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+#endif
+    if(p!=MAP_FAILED && (uintptr_t)p!=a){ munmap(p,n); errno=EEXIST; p=MAP_FAILED; }      // an old kernel ignores MAP_FIXED_NOREPLACE and may give another address: do not keep it
     if(p==MAP_FAILED){ fprintf(stderr,"pc_hw: cannot map %08x (%zu bytes): %s\n",a,n,strerror(errno));
         // patch 35: say what is in the way (the lines of /proc/self/maps that overlap the range), so a log is enough to pick another PC_GBA_TOP
         FILE *m=fopen("/proc/self/maps","r"); if(m){ char l[320]; int k=0; while(k<12 && fgets(l,sizeof l,m)){ unsigned long lo=0,hi=0; if(sscanf(l,"%lx-%lx",&lo,&hi)==2 && lo<(unsigned long)a+n && hi>(unsigned long)a){ fprintf(stderr,"  in the way: %s",l); k++; } } fclose(m); }
@@ -65,13 +72,43 @@ static int map_at(uint32_t a, size_t n){
     return 1;
 #endif
 }
+#ifdef PC_ANDROID
+uint32_t pc_gba_top=PC_GBA_TOP;
+static int map_android_regions(void){
+    // Keep every fake hardware address below 2 GB. Never replace a mapping
+    // belonging to ART, the linker or a graphics driver. Undo a partial map
+    // before testing another candidate, including on 32-bit devices.
+    static const uint32_t tops[]={PC_GBA_TOP,0x20000000u,0x40000000u,0x10000000u,0x50000000u,0x60000000u,0x08000000u,0};
+    static const struct { uint32_t a,n; } regions[]={
+        {0x02000000u,0x40000},{0x03000000u,0x8000},
+        {0x04000000u,0x1000},{0x05000000u,0x1000},
+        {0x06000000u,0x20000},{0x07000000u,0x1000},
+        {0x08000000u,0x10000},{0x0E000000u,0x10000}};
+    for(unsigned t=0;t<sizeof tops/sizeof tops[0];t++){
+        unsigned i=0;
+        while(i<sizeof regions/sizeof regions[0] &&
+              map_at(tops[t]+regions[i].a,regions[i].n)) i++;
+        if(i==sizeof regions/sizeof regions[0]){
+            pc_gba_top=tops[t];
+            fprintf(stderr,"Android GBA map offset %08x\n",pc_gba_top);
+            return 1;
+        }
+        while(i){ --i; munmap((void*)(uintptr_t)(tops[t]+regions[i].a),regions[i].n); }
+    }
+    return 0;
+}
+#endif
 static uint64_t g_saved_hash;
 uint64_t pc_hash_sram(void);
 int pc_hw_init(const char *sav_path){
     g_sav = sav_path;
     if(getenv("PC_NATIVE") && getenv("PC_SCALE")){ int sc=atoi(getenv("PC_SCALE")); if(sc>1){ pc_nat_w=240*sc; pc_nat_h=160*sc; } } if(getenv("PC_SHIPS")) pc_ships_mode=atoi(getenv("PC_SHIPS")); if(getenv("PC_ARMADA")) pc_armada_n=atoi(getenv("PC_ARMADA"));
+#ifdef PC_ANDROID
+    if(!map_android_regions()) return 0;
+#else
     if(!map_at(EWRAM,0x40000) || !map_at(IWRAM,0x8000) || !map_at(IOREG,0x1000) || !map_at(PALRAM,0x1000) ||
        !map_at(VRAMB,0x20000) || !map_at(OAMB,0x1000) || !map_at(GPIOB,0x10000) || !map_at(SRAMB,0x10000)) return 0;
+#endif
     R16(IOREG+0x130)=0x03FF;                                  // no key pressed
     R16(IOREG+0x20)=0x100; R16(IOREG+0x26)=0x100;             // BG2 starts unscaled (the same start the emulator the game was tested on gives it)
     memset((void*)(uintptr_t)SRAMB,0xFF,0x8000);              // blank SRAM reads 0xFF, like a fresh cartridge
@@ -80,12 +117,24 @@ int pc_hw_init(const char *sav_path){
     pc_psg_reset();
     return 1;
 }
-static int save_write(const char *path){            // write to a temp file, then swap it in: a crash while saving never leaves half a save
-    char tmp[1100]; snprintf(tmp,sizeof tmp,"%s.tmp",path);
+static int save_write(const char *path){
+    // Write beside the current save; do not unlink the last good copy.
+    // A full disk, failed flush or failed replacement keeps it intact.
+    char tmp[1100]; int len=snprintf(tmp,sizeof tmp,"%s.tmp",path);
+    if(len<0||(size_t)len>=sizeof tmp)return 0;
     FILE *f=fopen(tmp,"wb"); if(!f) return 0;
-    size_t n=fwrite((void*)(uintptr_t)SRAMB,1,0x8000,f); int ok = n==0x8000 && fflush(f)==0; fclose(f);
+    size_t n=fwrite((void*)(uintptr_t)SRAMB,1,0x8000,f);
+    int ok=n==0x8000 && fflush(f)==0;
+#ifdef PC_ANDROID
+    if(ok && fsync(fileno(f))!=0)ok=0;
+#endif
+    if(fclose(f)!=0)ok=0;
     if(!ok){ remove(tmp); return 0; }
-    remove(path); if(rename(tmp,path)!=0){ remove(tmp); return 0; }
+#ifdef _WIN32
+    if(!MoveFileExA(tmp,path,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){remove(tmp);return 0;}
+#else
+    if(rename(tmp,path)!=0){remove(tmp);return 0;}
+#endif
     return 1;
 }
 void pc_set_save_path(const char *path){ g_sav=path; }
@@ -280,14 +329,29 @@ int pc_write_ppm(const char *path, int scale){
 // w = 240*k, h = 160*k gives sharp, even pixels. Other sizes give uneven pixel widths unless smooth=1, which blends the bitmap layer's texel
 // edges over one output pixel ("sharp bilinear": flat inside a texel, soft only at the edge).
 static uint16_t *nv_oc; static uint8_t *nv_op; static size_t nv_cap;
+// Small high-water-mark axis lookup buffers: reuse across PC/Android frames,
+// rather than allocating/freeing two temporary arrays every video frame.
+static int *nv_tab; static int8_t *nv_weight; static size_t nv_axis_cap;
 static uint16_t bgres[160][240]; static uint8_t bghave[160][240];
 static uint16_t bgres2[160][240]; static uint8_t bghave2[160][240];   // page 1, for the line-by-line kart ground
 static float *nv_fx, *nv_fy; static int nv_fcap;
 static void nv_resolve_bg(int mode, uint32_t base, uint16_t dc, int *bw, int *bh, uint16_t bd){
     *bw = mode==5?160:240; *bh = mode==5?128:160;
-    for(int y=0;y<*bh;y++) for(int x=0;x<*bw;x++){
-        if(mode==4){ int idx=*(volatile uint8_t*)(uintptr_t)(base+y*240+x); bghave[y][x]=idx!=0; bgres[y][x]= idx? rgbpix(R16(PALRAM+idx*2)) : bd; }
-        else { bgres[y][x]=rgbpix(R16(VRAMB + (mode==5&&(dc&0x10)?0xA000:0) + (y*(*bw)+x)*2)); bghave[y][x]=1; }
+    if(mode==4){
+        // Composition is synchronous: one palette snapshot is equivalent to
+        // thousands of repeated palette reads, with no per-frame heap cost.
+        uint16_t pal[256]; for(int i=0;i<256;i++) pal[i]=rgbpix(R16(PALRAM+i*2));
+        pal[0]=bd;
+        const volatile uint8_t *pg=(const volatile uint8_t*)(uintptr_t)base;
+        for(int y=0;y<160;y++) for(int x=0;x<240;x++){
+            uint8_t idx=pg[y*240+x];
+            bghave[y][x]=idx!=0; bgres[y][x]=pal[idx];
+        }
+    } else {
+        for(int y=0;y<*bh;y++) for(int x=0;x<*bw;x++){
+            bgres[y][x]=rgbpix(R16(VRAMB + (mode==5&&(dc&0x10)?0xA000:0) + (y*(*bw)+x)*2));
+            bghave[y][x]=1;
+        }
     }
 }
 static uint16_t mix15(uint16_t a, uint16_t b, int t){      // t = 0..16: weight of b
@@ -325,8 +389,10 @@ static void nv_ground_prep(uint16_t bd){
 }
 static inline uint32_t nv_bil(int pg, float u, float v, float iF){      // "sharp bilinear" (u,v >= 0 texels; iF = 1 / footprint): flat inside a texel, blended over one output pixel at its edges
     u=u<0?0:u; v=v<0?0:v; int x0=(int)u, y0=(int)v; float fu=u-x0, fv=v-y0;
-    float tx=(fu-0.5f)*iF+0.5f, ty=(fv-0.5f)*iF+0.5f; tx=tx<0?0:tx>1?1:tx; ty=ty<0?0:ty>1?1:ty;
-    int ax=fu<0.5f?x0-1:x0+1, ay=fv<0.5f?y0-1:y0+1; float wx = fu<0.5f ? 1-tx : tx, wy = fv<0.5f ? 1-ty : ty;
+    float sharp=iF<1.0f?1.0f:iF;
+    float wx=0.5f-(fu<0.5f?fu:1.0f-fu)*sharp, wy=0.5f-(fv<0.5f?fv:1.0f-fv)*sharp;
+    if(wx<0) wx=0; if(wy<0) wy=0;
+    int ax=fu<0.5f?x0-1:x0+1, ay=fv<0.5f?y0-1:y0+1;
     int X0=x0>239?239:x0, Y0=y0>159?159:y0, X1=ax<0?0:ax>239?239:ax, Y1=ay<0?0:ay>159?159:ay;
     int wxi=(int)(wx*256), wyi=(int)(wy*256);
     if(!wxi && !wyi) return pg888[pg][Y0][X0];
@@ -335,9 +401,10 @@ static inline uint32_t nv_bil(int pg, float u, float v, float iF){      // "shar
     rb0=(rb0>>8)&0xFF00FF; rb1=(rb1>>8)&0xFF00FF; g0=(g0>>8)&0xFF00; g1=(g1>>8)&0xFF00;
     uint32_t rb=(((rb0*(256-wyi)+rb1*wyi)>>8)&0xFF00FF), g=(((g0*(256-wyi)+g1*wyi)>>8)&0xFF00); return rb|g;
 }
-static inline uint32_t nv_grain(uint32_t c, float u, float v, float F){   // close up the map is only one texel per cell: a faint fixed grain, finer than the texel, keeps the ground from looking like smooth plastic
-    if(F>=0.5) return c; double k=(0.5-F)/0.5; int iu=(int)(u*5), iv=(int)(v*5); uint32_t h=(uint32_t)iu*2654435761u ^ (uint32_t)iv*2246822519u; h^=h>>15; h*=2246822519u; h^=h>>13;
-    int d=(int)((h&255)-128)*(int)(k*9)/128;          // +-9 at the closest
+static inline uint32_t nv_grain(uint32_t c, float u, float v, int strength){   // fixed close-up grain; the scanline calculates its strength once, not for each output pixel
+    if(!strength) return c;
+    int iu=(int)(u*5), iv=(int)(v*5); uint32_t h=(uint32_t)iu*2654435761u ^ (uint32_t)iv*2246822519u; h^=h>>15; h*=2246822519u; h^=h>>13;
+    int d=(int)((h&255)-128)*strength/128;          // +-9 at the closest
     int r=(c>>16&255)+d, g=(c>>8&255)+d, b=(c&255)+d; r=r<0?0:r>255?255:r; g=g<0?0:g>255?255:g; b=b<0?0:b>255?255:b; return (uint32_t)r<<16|(uint32_t)g<<8|(uint32_t)b;
 }
 
@@ -347,10 +414,17 @@ static inline uint32_t nv_grain(uint32_t c, float u, float v, float F){   // clo
 #include <unistd.h>
 #endif
 typedef void (*ParFn)(void*,int,int);
-static struct { pthread_t th[15]; int n, inited; pthread_mutex_t m; pthread_cond_t go, done; ParFn fn; void *ctx; int total, next, gen, left, chunk; } PP;
+static struct { pthread_t th[15]; int n, inited; pthread_mutex_t m; pthread_cond_t go[15], done; ParFn fn; void *ctx; int total, next, gen, left, chunk, active; } PP;
 static int par_take(int *lo, int *hi){ pthread_mutex_lock(&PP.m); int a=PP.next; if(a>=PP.total){ pthread_mutex_unlock(&PP.m); return 0; } int b=a+PP.chunk; if(b>PP.total) b=PP.total; PP.next=b; pthread_mutex_unlock(&PP.m); *lo=a; *hi=b; return 1; }
-static void *par_worker(void *u){ (void)u; int seen=0;
-    for(;;){ pthread_mutex_lock(&PP.m); while(PP.gen==seen) pthread_cond_wait(&PP.go,&PP.m); seen=PP.gen; pthread_mutex_unlock(&PP.m);
+// Give every worker a stable index. An idle worker tracks generations but
+// does not join or decrement PP.left for jobs too small to need its help.
+static void *par_worker(void *u){ int id=(int)(uintptr_t)u, seen=0;
+    for(;;){ pthread_mutex_lock(&PP.m);
+        while(PP.gen==seen || id>=PP.active){
+            seen=PP.gen;
+            pthread_cond_wait(&PP.go[id],&PP.m);
+        }
+        seen=PP.gen; pthread_mutex_unlock(&PP.m);
         int lo,hi; while(par_take(&lo,&hi)) PP.fn(PP.ctx,lo,hi);
         pthread_mutex_lock(&PP.m); if(--PP.left==0) pthread_cond_signal(&PP.done); pthread_mutex_unlock(&PP.m); } return 0; }
 static int pc_ncpu(void){
@@ -366,12 +440,40 @@ void pc_par(int total, ParFn fn, void *ctx){ pc_par_chunk(total,8,fn,ctx); }
 int pc_par_threads(void){ pc_par_init(); return PP.n+1; }
 static void pc_par_init(void){
     if(!PP.inited){ PP.inited=1; int n=pc_ncpu()-1; const char *e=getenv("PC_THREADS"); if(e) n=atoi(e)-1; if(n<0) n=0; if(n>15) n=15;
-        pthread_mutex_init(&PP.m,0); pthread_cond_init(&PP.go,0); pthread_cond_init(&PP.done,0);
-        for(int i=0;i<n;i++) if(pthread_create(&PP.th[i],0,par_worker,0)==0) PP.n++; } }
+#ifdef PC_ANDROID
+        // Mobile CPUs have limited thermal and RAM budgets. Four total
+        // render threads by default, two on 32-bit; developer override stays.
+        if(!e){int limit=sizeof(void*)==4?1:3;if(n>limit)n=limit;}
+#endif
+        pthread_mutex_init(&PP.m,0); for(int i=0;i<15;i++) pthread_cond_init(&PP.go[i],0); pthread_cond_init(&PP.done,0);
+        for(int i=0;i<n;i++) if(pthread_create(&PP.th[PP.n],0,par_worker,(void*)(uintptr_t)PP.n)==0) PP.n++; } }
+// PC_PAR_LEGACY=1 retains the original wake-every-worker policy for A/B
+// benchmarks. No heaps, graphics or gameplay timing are affected.
 void pc_par_chunk(int total, int chunk, ParFn fn, void *ctx){
     pc_par_init();
-    if(!PP.n || total<16){ fn(ctx,0,total); return; }
-    pthread_mutex_lock(&PP.m); PP.chunk=chunk<1?1:chunk; PP.fn=fn; PP.ctx=ctx; PP.total=total; PP.next=0; PP.left=PP.n; PP.gen++; pthread_cond_broadcast(&PP.go); pthread_mutex_unlock(&PP.m);
+    static int legacy=-1, report=-1; static unsigned calls, full_jobs, limited_jobs; static unsigned long long saved;
+    if(legacy<0){ const char *e=getenv("PC_PAR_LEGACY"); legacy=e && e[0]=='1' && !e[1];
+                  report=getenv("PC_PAR_STATS")!=NULL; }
+    if(chunk<1) chunk=1;
+    int jobs=total/chunk+(total%chunk!=0);
+    // Keep at least two chunks per participating thread. A 20-row job
+    // should not wake fifteen sleeping workers just to hand out 2-3 chunks.
+    int active=legacy ? PP.n : jobs/2-1;
+    if(active<0) active=0;
+    if(active>PP.n) active=PP.n;
+    if(!PP.n || total<16 || !active){
+        if(report){ saved+=PP.n; if(++calls%128==0)
+            fprintf(stderr,"row workers: pool=%d active=0 jobs=%d saved wakes=%llu full=%u limited=%u after %u calls\n",PP.n,jobs,saved,full_jobs,limited_jobs,calls); }
+        fn(ctx,0,total); return;
+    }
+    if(report){ saved+=(unsigned)(PP.n-active);
+        if(active==PP.n) full_jobs++; else limited_jobs++;
+        if(++calls%128==0)
+            fprintf(stderr,"row workers: pool=%d active=%d jobs=%d saved wakes=%llu full=%u limited=%u after %u calls\n",PP.n,active,jobs,saved,full_jobs,limited_jobs,calls); }
+    pthread_mutex_lock(&PP.m); PP.chunk=chunk; PP.fn=fn; PP.ctx=ctx; PP.total=total; PP.next=0; PP.active=active; PP.left=active; PP.gen++;
+    // Targeted condition variables: do not wake workers that won't join.
+    for(int i=0;i<active;i++) pthread_cond_signal(&PP.go[i]);
+    pthread_mutex_unlock(&PP.m);
     int lo,hi; while(par_take(&lo,&hi)) fn(ctx,lo,hi);
     pthread_mutex_lock(&PP.m); while(PP.left>0) pthread_cond_wait(&PP.done,&PP.m); pthread_mutex_unlock(&PP.m);
 }
@@ -393,6 +495,26 @@ static void nv_rows(void *vc, int lo, int hi){
         }
         uint32_t bd888=(uint32_t)lut5[bd&31]<<16|(uint32_t)lut5[(bd>>5)&31]<<8|lut5[(bd>>10)&31]; int fog256=fog>0?(int)(fog*256+0.5):0;   // (the haze colour and strength, once per row, in integers)
         double gx0=0.5*sx-0.5, ustep=rpa*sx, vstep=rpc*sx, ubase=rrx+rpa*gx0, vbase=rry+rpc*gx0;
+        // The road's sample footprint is constant over this scanline. Keep
+        // the exact arithmetic of the old per-pixel calculation, but perform
+        // it only once per row (important at 960x640 and above).
+        double sample_du=ustep/nfx, sample_dv=vstep/nfx;
+        float sample_iFP=(float)(1.0/(FP/(nfx>nfy?nfx:nfy)));
+        int grain_strength=(float)FP<0.5f ? (int)(((0.5-(double)(float)FP)/0.5)*9) : 0;
+        // The sky gradient is also a scanline property. Compute it once;
+        // individual pixels only test whether they belong to that sky colour.
+        int sky_mix=0; uint32_t sky_mix_col=0;
+        if(dmaln && nat3 && !R0.ground && rbg && !rpg && skyok[R0.nl]){
+            int nl=R0.nl;
+            double p=(Y+0.5)*sy-0.5-nl; int nb=nl+(p>0?1:-1);
+            double w=p<0?-p:p; if(w>1) w=1;
+            if(nb>=19 && nb<160 && skyok[nb]){
+                uint16_t a=skym[nl], b2=skym[nb];
+                uint32_t ca=(uint32_t)lut5[a&31]<<16|(uint32_t)lut5[(a>>5)&31]<<8|lut5[(a>>10)&31];
+                uint32_t cb=(uint32_t)lut5[b2&31]<<16|(uint32_t)lut5[(b2>>5)&31]<<8|lut5[(b2>>10)&31];
+                sky_mix_col=mix888(ca,cb,w); sky_mix=1;
+            }
+        }
         for(int X=0;X<W;X++){
             if(nv_op[(size_t)Y*W+X]&0x40) continue;
             int have=0; uint16_t bc=bd;
@@ -403,16 +525,15 @@ static void nv_rows(void *vc, int lo, int hi){
                     if(kn_hit){ uint32_t c=kn_buf[(size_t)Y*W+X]&0xFFFFFF; have=1; bc888=c; sm=1; size_t q=(size_t)Y*W+X; if((nv_op[q]&7)>=4 && ((kn_buf[q]&0x40000000u) || !(bmode>=2))){ out[q]=c; continue; } bc=(uint16_t)((c>>3&31)|((c>>11&31)<<5)|((c>>19&31)<<10)); }
                     else if(rbg && R0.ground){ double g=(X+0.5)*sx-0.5; double u0=ubase+ustep*X, v0=vbase+vstep*X;
                         if(u0>=0&&v0>=0&&u0<240&&v0<160){ have=1; uint32_t c;
-                            if(nfx==1&&nfy==1){ c=nv_bil(1,(float)u0,(float)v0,iFP); if(FP<0.5) c=nv_grain(c,(float)u0,(float)v0,(float)FP); }
-                            else { double du=rpa*sx/nfx, dv=rpc*sx/nfx, ex=(R1.rx+R1.pa*g-(rrx+rpa*g))/nfy, ey=(R1.ry+R1.pc*g-(rry+rpc*g))/nfy; unsigned sr=0,sg=0,sb=0; int n=0;
-                                for(int j=0;j<nfy;j++) for(int i=0;i<nfx;i++){ double ox=i-(nfx-1)*0.5, oy=j-(nfy-1)*0.5; uint32_t t=nv_bil(1,(float)(u0+du*ox+ex*oy),(float)(v0+dv*ox+ey*oy),1.0/(FP/(nfx>nfy?nfx:nfy))); sr+=t>>16&255; sg+=t>>8&255; sb+=t&255; n++; }
+                            if(nfx==1&&nfy==1){ c=nv_bil(1,(float)u0,(float)v0,iFP); if(grain_strength) c=nv_grain(c,(float)u0,(float)v0,grain_strength); }
+                            else { double du=sample_du, dv=sample_dv, ex=(R1.rx+R1.pa*g-(rrx+rpa*g))/nfy, ey=(R1.ry+R1.pc*g-(rry+rpc*g))/nfy; unsigned sr=0,sg=0,sb=0; int n=0;
+                                for(int j=0;j<nfy;j++) for(int i=0;i<nfx;i++){ double ox=i-(nfx-1)*0.5, oy=j-(nfy-1)*0.5; uint32_t t=nv_bil(1,(float)(u0+du*ox+ex*oy),(float)(v0+dv*ox+ey*oy),sample_iFP); sr+=t>>16&255; sg+=t>>8&255; sb+=t&255; n++; }
                                 c=(sr/n)<<16|(sg/n)<<8|(sb/n); }
                             if(fog256){ uint32_t rb=((c&0xFF00FF)*(256-fog256)+(bd888&0xFF00FF)*fog256)>>8, gg=((c&0xFF00)*(256-fog256)+(bd888&0xFF00)*fog256)>>8; c=(rb&0xFF00FF)|(gg&0xFF00); }
                             bc888=c; sm=1; { size_t q=(size_t)Y*W+X; if((nv_op[q]&7)>=4){ out[q]=c; continue; } } bc=(uint16_t)((c>>3&31)|((c>>11&31)<<5)|((c>>19&31)<<10)); } }
                     else if(rbg){ int tx=(int)((X+0.5)*sx), nl=R0.nl; if(tx>239) tx=239; have=rpg? bghave2[nl][tx] : bghave[nl][tx]; bc=rpg? bgres2[nl][tx] : bgres[nl][tx];
-                        if(!rpg && skyok[nl] && bgres[nl][tx]==skym[nl]){ double p=(Y+0.5)*sy-0.5-nl; int nb=nl+(p>0?1:-1); double w=p<0?-p:p; if(w>1) w=1;
-                            if(nb>=19 && nb<160 && skyok[nb]){ uint16_t a=skym[nl], b2=skym[nb]; uint32_t ca=(uint32_t)lut5[a&31]<<16|(uint32_t)lut5[(a>>5)&31]<<8|lut5[(a>>10)&31], cb=(uint32_t)lut5[b2&31]<<16|(uint32_t)lut5[(b2>>5)&31]<<8|lut5[(b2>>10)&31];
-                                bc888=mix888(ca,cb,w); sm=1; { size_t q=(size_t)Y*W+X; if((nv_op[q]&7)>=4 && !(bmode>=2)){ out[q]=bc888; continue; } } } } }
+                        if(sky_mix && bgres[nl][tx]==skym[nl]){
+                            bc888=sky_mix_col; sm=1; { size_t q=(size_t)Y*W+X; if((nv_op[q]&7)>=4 && !(bmode>=2)){ out[q]=bc888; continue; } } } }
                 }
                 else if(rbg){ double gx=X*sx; int tx=(int)floor(rrx+rpa*gx), ty=(int)floor(rry+rpc*gx);
                     if(tx>=0&&ty>=0&&tx<240&&ty<160){ if(rpg){ have=bghave2[ty][tx]; bc=bgres2[ty][tx]; } else { have=bghave[ty][tx]; bc=bgres[ty][tx]; } } }
@@ -505,7 +626,7 @@ static void nv_sprites(void *vc, int lo, int hi){
             double pa=1,pb=0,pc=0,pd=1;
             if(aff){ int g=(a1>>9)&31; uint32_t p=OAMB+g*32; pa=(int16_t)R16(p+6)/256.0; pb=(int16_t)R16(p+14)/256.0; pc=(int16_t)R16(p+22)/256.0; pd=(int16_t)R16(p+30)/256.0; }
             int hf=!aff&&((a1>>12)&1), vf=!aff&&((a1>>13)&1);
-            double kox=0, koy=0; if(kn_on && y0+bh/2.0>=KN.g0-2){ double fx,fy; kn_fwd(x0+bw/2.0,y0+bh/2.0,&fx,&fy); kox=fx-(x0+bw/2.0); koy=fy-(y0+bh/2.0); }
+            double kox,koy; kn_sprite_shift(i,x0+bw/2.0,y0+bh/2.0,&kox,&koy);
             double x0d=x0+kox, y0d=y0+koy;
             int ox0=(int)floor(x0d/sx), ox1=(int)ceil((x0d+bw)/sx), oy0=(int)floor(y0d/sy), oy1=(int)ceil((y0d+bh)/sy);
             if(ox0<0)ox0=0; if(oy0<lo)oy0=lo; if(ox1>W)ox1=W; if(oy1>hi)oy1=hi; if(oy0>=oy1) continue;
@@ -577,7 +698,9 @@ static void dn_compose(uint32_t *out,int W,int H,uint16_t dc,int bmode,int ev,ui
 void pc_compose_native(uint32_t *out, int W, int H, int smooth){
     double q_t0=pc_now_ms();
     if(W<240||H<160){ W=240; H=160; }
-    if(W>240 && H>160){ pc_nat_w=W; pc_nat_h=H; }       // (the game's own native renderers, e.g. the dungeon, make their picture at this size)
+    // A live window must also publish a downsize to the base 240x160.
+    // Otherwise native renderers keep drawing at the previous high resolution.
+    if(g_window || (W>240 && H>160)){ pc_nat_w=W; pc_nat_h=H; }
     build_lines();
     size_t need=(size_t)W*H;
     // Resizing a large native window must never leave the compositor with
@@ -613,11 +736,13 @@ void pc_compose_native(uint32_t *out, int W, int H, int smooth){
     } }
     const double sx=240.0/W, sy=160.0/H;                       // game pixels per output pixel
     bl_y0=bl_y1=0;
-    struct timespec T0,T1,T2,T3,T4; clock_gettime(CLOCK_MONOTONIC,&T0);
+    // Profile calls are opt-in; skip clock sampling while simply playing.
+    static int timing=-1; if(timing<0) timing=getenv("PC_TIMING")!=NULL;
+    struct timespec T0,T1,T2,T3; if(timing) clock_gettime(CLOCK_MONOTONIC,&T0);
     // ---- sprites
     kn_prep(W,H,R16(IOREG)&7); memset(nv_op,4,need); int sprsm = nv_v3()!=2 && lst_dma && W>240;
     if((dc>>12)&1){ SpCtx c={W,H,one_d,sprsm,sx,sy}; nv_sprprep(one_d); pc_par(H,nv_sprites,&c); }
-    clock_gettime(CLOCK_MONOTONIC,&T1);
+    if(timing) clock_gettime(CLOCK_MONOTONIC,&T1);
     // ---- bitmap layer + blend
     uint16_t bldcnt=R16(IOREG+0x50), bldalpha=R16(IOREG+0x52); int ev=R16(IOREG+0x54)&31; if(ev>16) ev=16;
     int bmode=(bldcnt>>6)&3; int ea=bldalpha&31, eb=(bldalpha>>8)&31; if(ea>16)ea=16; if(eb>16)eb=16;
@@ -626,22 +751,38 @@ void pc_compose_native(uint32_t *out, int W, int H, int smooth){
     int32_t rx=(int32_t)(R32(IOREG+0x28)<<4)>>4, ry=(int32_t)(R32(IOREG+0x2C)<<4)>>4;
     uint32_t base = VRAMB + ((dc&0x10) ? 0xA000 : 0);
     int have_bg = bg2_on && mode>=3 && mode<=5, bw=240, bh=160;
-    if(have_bg) nv_resolve_bg(mode,base,dc,&bw,&bh,bd);
-    int v3=nv_v3();
-    int dmaln = have_bg && lst_dma && mode==4, nat3 = dmaln && v3!=2;
+    int dmaln = have_bg && lst_dma && mode==4;
+    // Two-page kart scan replaces both background pages. Skip the ordinary
+    // front-page resolve that would otherwise do the same 240x160 work twice.
+    if(have_bg && !dmaln) nv_resolve_bg(mode,base,dc,&bw,&bh,bd);
+    int v3=nv_v3(), nat3 = dmaln && v3!=2;
     if(dmaln){                                                   // both pages: each line says which one it shows
-        for(int y=0;y<160;y++) for(int x=0;x<240;x++){ int i0=*(volatile uint8_t*)(uintptr_t)(VRAMB+y*240+x), i1=*(volatile uint8_t*)(uintptr_t)(VRAMB+0xA000+y*240+x);
-            bghave[y][x]=i0!=0; bgres[y][x]=i0?rgbpix(R16(PALRAM+i0*2)):bd; bghave2[y][x]=i1!=0; bgres2[y][x]=i1?rgbpix(R16(PALRAM+i1*2)):bd; }
+        uint16_t pal[256]; for(int i=0;i<256;i++) pal[i]=rgbpix(R16(PALRAM+i*2));
+        pal[0]=bd;
+        const volatile uint8_t *pg0=(const volatile uint8_t*)(uintptr_t)VRAMB;
+        const volatile uint8_t *pg1=(const volatile uint8_t*)(uintptr_t)(VRAMB+0xA000);
+        for(int y=0;y<160;y++) for(int x=0;x<240;x++){
+            int off=y*240+x; uint8_t i0=pg0[off], i1=pg1[off];
+            bghave[y][x]=i0!=0; bgres[y][x]=pal[i0]; bghave2[y][x]=i1!=0; bgres2[y][x]=pal[i1];
+        }
         if(nat3) nv_ground_prep(bd); if(nat3 && kn_on){ if(!kn_pass(W,H,sx,sy,bd)) kn_on=0; } else kn_on=0; }
     int axis = (pb==0 && pc==0) && !dmaln;                                // no rotation: the bitmap's x depends on X only, y on Y only
     int *tabx=0,*taby=0; int8_t *wx=0,*wy=0;
     if(have_bg && axis){
-        tabx=malloc(sizeof(int)*(W+H)); wx=malloc(W+H);
-        if(!tabx || !wx){
-            free(tabx); free(wx); tabx=taby=0; wx=wy=0;
-            axis=0; // use the slower but safe per-pixel fallback for this frame
-        } else {
-        taby=tabx+W; wy=wx+W;
+        size_t n=(size_t)W+(size_t)H;
+        if(n>nv_axis_cap){
+            int *next_tab=n<=SIZE_MAX/sizeof(*nv_tab) ? malloc(n*sizeof(*nv_tab)) : NULL;
+            int8_t *next_weight=malloc(n*sizeof(*nv_weight));
+            if(!next_tab || !next_weight){
+                free(next_tab); free(next_weight);
+                axis=0; // allocation failed: use the safe per-pixel fallback
+            } else {
+                free(nv_tab); free(nv_weight);
+                nv_tab=next_tab; nv_weight=next_weight; nv_axis_cap=n;
+            }
+        }
+        if(axis){
+        tabx=nv_tab; wx=nv_weight; taby=tabx+W; wy=wx+W;
         double ts_x = fabs(pa)/256.0, ts_y = fabs(pd)/256.0;      // texels per game pixel
         for(int X=0;X<W;X++){ double p=rx/256.0 + (pa/256.0)*(X*sx); double fl=floor(p); tabx[X]=(int)fl; double f=p-fl, d=0;
             if(smooth){ double k = ts_x>0 ? 1.0/(ts_x*sx) : 1; d=(f-0.5)*k; d=d<-0.5?-0.5:d>0.5?0.5:d; }   // (k: output pixels across one texel)
@@ -651,12 +792,11 @@ void pc_compose_native(uint32_t *out, int W, int H, int smooth){
             wy[Y]=(int8_t)lrint(d*16); }
         }
     }
-    clock_gettime(CLOCK_MONOTONIC,&T2);
+    if(timing) clock_gettime(CLOCK_MONOTONIC,&T2);
     if(mode==4 && !lst_dma){ dn_compose(out,W,H,dc,bmode,ev,bldcnt); pn_compose(out,W,H,dc,bmode,ev,bldcnt); sn_compose(out,W,H,dc,bmode,ev,bldcnt); }      // the native 3D pictures first: the bitmap pass skips every pixel they show (nv_op bit 0x40)
     { NvCtx c; c.dmaln=dmaln; c.nat3=nat3; c.have_bg=have_bg; c.W=W; c.H=H; c.bgprio=bgprio; c.axis=axis; c.bw=bw; c.bh=bh; c.ev=ev; c.bmode=bmode; c.ea=ea; c.eb=eb; c.sx=sx; c.sy=sy; c.bldcnt=bldcnt; c.bldalpha=bldalpha; c.bd=bd; c.tabx=tabx; c.taby=taby; c.wx=wx; c.wy=wy; c.rx=rx; c.ry=ry; c.pa=pa; c.pb=pb; c.pc=pc; c.pd=pd; c.out=out; memcpy(c.lut5,lut5,32); pc_par(H,nv_rows,&c); }
-    free(tabx); free(wx);
-    clock_gettime(CLOCK_MONOTONIC,&T3);
-    if(getenv("PC_TIMING")){ double a=(T1.tv_sec-T0.tv_sec)*1e3+(T1.tv_nsec-T0.tv_nsec)/1e6, b=(T2.tv_sec-T1.tv_sec)*1e3+(T2.tv_nsec-T1.tv_nsec)/1e6, c=(T3.tv_sec-T2.tv_sec)*1e3+(T3.tv_nsec-T2.tv_nsec)/1e6; fprintf(stderr,"compose %dx%d: sprites %.2f prep %.2f main %.2f ms\n",W,H,a,b,c); }
+    if(timing) clock_gettime(CLOCK_MONOTONIC,&T3);
+    if(timing){ double a=(T1.tv_sec-T0.tv_sec)*1e3+(T1.tv_nsec-T0.tv_nsec)/1e6, b=(T2.tv_sec-T1.tv_sec)*1e3+(T2.tv_nsec-T1.tv_nsec)/1e6, c=(T3.tv_sec-T2.tv_sec)*1e3+(T3.tv_nsec-T2.tv_nsec)/1e6; fprintf(stderr,"compose %dx%d: sprites %.2f prep %.2f main %.2f ms\n",W,H,a,b,c); }
     if(pc_ships_mode>=0 && mode==4 && !(bmode>=2 && ev>=12)){                 // the ship renderer, under whatever the game drew after its ships (cockpit, HUD, sparks)
         int t=(dc>>4)&1; if(getenv("SR_DBG")) fprintf(stderr,"sr: page %d tag %d snapf %ld/%ld frame %ld n=%d\n",t,sr_shown_tag(),sr_snap_f[0],sr_snap_f[1],g_frame,sr_count());
         if(sr_select(t) && g_frame-sr_snap_f[t]<=4){

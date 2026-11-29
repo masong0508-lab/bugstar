@@ -1,5 +1,4 @@
 #include "gba_link.h"
-#include <string.h>
 /* CRC16-CCITT over the first 5 words as 10 little-endian bytes. */
 static uint16_t crc_words(const uint16_t *w){
     uint16_t c=0xFFFFu;
@@ -33,7 +32,7 @@ int gbal_unpack(GbaLinkPacket *p,const uint16_t in[GBAL_WORDS]){
     if(crc_words(in)!=in[5])return -3;
     next.seq=(uint8_t)(in[1]>>8);
     next.flags=(uint8_t)in[1];
-    if((next.flags&GBAL_FLAG_MODE)<1 || 
+    if((next.flags&GBAL_FLAG_MODE)<1 ||
        (next.flags&GBAL_FLAG_MODE)>2)return -4;
     next.tick=in[2];
     next.seed=(uint32_t)in[3]|((uint32_t)in[4]<<16);
@@ -41,7 +40,7 @@ int gbal_unpack(GbaLinkPacket *p,const uint16_t in[GBAL_WORDS]){
 }
 void gbal_init(GbaLinkState *s,uint8_t role,uint8_t mode,uint32_t seed){
     if(!s)return;
-    memset(s,0,sizeof *s);
+    *s=(GbaLinkState){0};
     if(role<1 || role>2 || mode<1 || mode>2)return;
     s->role=role;s->mode=mode;s->seed=seed;s->local_active=1;
 }

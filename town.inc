@@ -421,7 +421,7 @@ static void life_tick(int n){                                                   
             if(ad<(12<<16) && ad>0x8000){ int sg=WL(MW_SHY)?-1:1, ml=8+WL(MW_ANGRY); o->x=(o->x+sg*((dx>>6)*n)*ml/8)&((TW<<16)-1); o->y=(o->y+sg*((dy>>6)*n)*ml/8)&((TW<<16)-1); }
             if(ad<0x14000 && !invuln){ hurt((5+dlv()*2)*deadly_mul()); show_msg("A BEETLE RAMMED YOU"); pknock(dx,dy,48); } }
         else if(o->kind==O_LOCAL){ if(ctim[i]>n) ctim[i]-=n; else { ctim[i]=60+wr(120); int a=wr(256); cvx[i]=(cosx(a)*120)>>14; cvy[i]=(sinx(a)*120)>>14; if(wr(2)) cvx[i]=cvy[i]=0; }
-            s32 nx=o->x+cvx[i]*n, ny=o->y+cvy[i]*n; int c=cmap[((ny>>15)&HMASK)*HW+((nx>>15)&HMASK)]; if(c==74||c==75||c==80||c==81){ o->x=nx; o->y=ny; } else ctim[i]=0; }
+            s32 nx=o->x+cvx[i]*n, ny=o->y+cvy[i]*n; int c=cmap[((ny>>15)&HMASK)*HW+((nx>>15)&HMASK)]; if(c==74||c==75||c==80||c==81){ o->x=nx&((TW<<16)-1); o->y=ny&((TW<<16)-1); } else ctim[i]=0; }
     }
     if(WL(MW_MAGNET)||WL(MW_SHYORE)) for(int i=0;i<NPO;i++){ PObj *o=&po[i]; if(!o->alive || o->kind<O_TREE || o->kind>O_FLOWER) continue;   // MAGNET / SHY ORE
         s32 dx=wrapd(ppx-o->x), dy=wrapd(ppy-o->y); s32 ad=(dx<0?-dx:dx)+(dy<0?-dy:dy); if(ad>(10<<16)) continue;
@@ -436,10 +436,10 @@ static const char *const talk_ln[NTALK]={"I HAVE SEEN THINGS. MOSTLY MUD.","DO N
     "I SELL NOTHING. IT IS GOING WELL.","THE WEATHER? IT HAPPENS.","I COUNTED THE STARS. I LOST COUNT AT NINE.","NICE SHIP. DOES IT COME IN BEIGE?","BEETLES ARE JUST ROCKS WITH OPINIONS.",
     "WE HAD A FESTIVAL ONCE. NOBODY CAME.","THE SOUP IS GOOD. DO NOT ASK WHAT IS IN IT.","I AM WAITING FOR A BUS. THERE IS NO BUS.","I ONCE SAW A HILL MOVE. IT WAS A GRAZER.","YOUR DROID LOOKS SAD. GIVE HIM A HAT.",
     "DIG WHERE THE BONES ARE. THEY ARE OLD BONES.","THE RACE IS RIGGED. BY GRAVITY.","I AM A LOCAL. THAT IS MY WHOLE JOB.","THE RUINS HUM AT NIGHT. OR THAT IS ME.","I LOST MY HAT IN THE CRATER. GOOD HAT.",
-    "I HEAR THE ANT KING SNORES.","FUN FACT: I AM NOT FUN.","THE CANTINA HAS CHAIRS. REAL ONES.","MY GRANDMA FLEW A SHIP. INTO A TREE.","NO TAXES HERE. ALSO NO ROADS. OH WAIT.",
-    "THE BOUNTY OFFICE PAYS LATE. BUT IT PAYS.","I DREAMED I WAS A PEBBLE. IT WAS RESTFUL.","SELL YOUR SILK HERE. WE LOVE SILK. WE ARE SPIDERS. KIDDING.","EVERYONE HERE IS FAMOUS FOR SOMETHING.","THE PLAZA IS FOR STANDING. YOU ARE DOING IT RIGHT.",
+    "THE ANTHILL'S TUNNELS HUM AT NIGHT.","FUN FACT: I AM NOT FUN.","THE CANTINA HAS CHAIRS. REAL ONES.","MY GRANDMA FLEW A SHIP. INTO A TREE.","NO TAXES HERE. ALSO NO ROADS. OH WAIT.",
+    "THE BOUNTY OFFICE PAYS WHEN JOBS ARE DONE.","I DREAMED I WAS A PEBBLE. IT WAS RESTFUL.","SELL YOUR SILK HERE. WE LOVE SILK. WE ARE SPIDERS. KIDDING.","EVERYONE HERE IS FAMOUS FOR SOMETHING.","THE PLAZA IS FOR STANDING. YOU ARE DOING IT RIGHT.",
     "I HAVE NEVER LEFT. THE VIEW IS THE SAME.","THE FLYERS STEAL BUTTONS. GUARD YOUR BUTTONS.","THE TOWER IS TALL SO WE CAN SEE THE OTHER TOWER.","THERE IS A SECRET. I FORGOT IT.","I AM TWELVE. IN BUG YEARS. SO, OLD.",
-    "WELCOME! PLEASE DO NOT EAT THE MAYOR.","OUR MOTTO: WE ARE HERE.","THE TECHNOBEAST? NEVER HEARD OF IT. GULP.","BOLT? I KNEW A BOLT. HE WAS SHINY.","GO AWAY. KIDDING. STAY. KIDDING. GO."};
+    "WELCOME! PLEASE DO NOT EAT THE MAYOR.","OUR MOTTO: WE ARE HERE.","SOMETHING ATE A FREIGHTER. GULP.","BOLT? I KNEW A BOLT. HE WAS SHINY.","GO AWAY. KIDDING. STAY. KIDDING. GO."};
 static const char *const bolt_quip[12]={"I DID NOT PACK A TOWEL.","MY SENSORS SAY: HILLS. GOOD WORK, SENSORS.","A CITY. TRY NOT TO GET US ARRESTED.","IT IS NIGHT. MY NIGHT MODE IS JUST ME, DARKER.",
     "IT RAINS HERE. I AM TIN. THIS IS A PROBLEM.","SNOW. I HAVE DECIDED I LIKE SNOW.","DUST. IN MY GEARS. LOVELY.","THE LOCALS LOOK NICE. THE LOCALS LOOK AT US.",
     "I SMELL SOUP. I CANNOT SMELL.","GRAVITY FEELS WRONG. OR I AM TIRED.","THE CREATURES HERE HAVE OPINIONS ABOUT US.","HOME WAS LIKE THIS. BEFORE THE FALL. I THINK."};
@@ -472,10 +472,10 @@ static const char *const hell_tag[6][3]={{"SEAS OF LIQUID ROCK","A VOLCANO THAT 
         {"GLASS THAT BITES BACK","A SKY WITH NO STARS","NEON CRACKS IN THE DARK"},{"A VERY LARGE RIBCAGE","A MOON THAT IS A SKULL","DUST THAT USED TO BE SOMEONE"},{"TIDES THAT ARE NOT WATER","A RED MOON, ALL NIGHT","ISLANDS THAT BREATHE"},{"COLD THAT IS NOT KIND","LIGHTS DANCING OVER THE DEAD","A LAKE YOU CAN WALK ON. ONCE."}};
 static void planet_card(volatile u16 *pg){                                              // on arrival: name, what it is known for, its DNA, a scan, Bolt's two cents
     char l1[48], l2[48], l3[48], sc[48]; const char *ln[8];
-    scpy(l1,"KNOWN FOR: "); scat(l1, hellw() ? hell_tag[wd.cls-PC_INFERNO][wd.tagline%3] : tagline[wd.tagline]);
-    scpy(l2,style_name[wd.style]); scat(l2,". "); scat(l2,hour_name[wd.hour]); scat(l2,". "); scat(l2,weather_name[wd.weather]); scat(l2,".");
-    if(wd.city) scat(l2, wd.csize>=2 ? " A CITY." : " A TOWN.");
-    scpy(l3,"LIFE: "); ncat(l3,spc[0].pop); scat(l3," "); scat(l3,spc[0].name); scat(l3,"S, "); ncat(l3,spc[1].pop); scat(l3," "); scat(l3,spc[1].name); scat(l3,"S");
+    txt_copy(l1,sizeof l1,"KNOWN FOR: "); txt_append(l1,sizeof l1, hellw() ? hell_tag[wd.cls-PC_INFERNO][wd.tagline%3] : tagline[wd.tagline]);
+    txt_copy(l2,sizeof l2,style_name[wd.style]); txt_append(l2,sizeof l2,". "); txt_append(l2,sizeof l2,hour_name[wd.hour]); txt_append(l2,sizeof l2,". "); txt_append(l2,sizeof l2,weather_name[wd.weather]); txt_append(l2,sizeof l2,".");
+    if(wd.city) txt_append(l2,sizeof l2, wd.csize>=2 ? " A CITY." : " A TOWN.");
+    txt_copy(l3,sizeof l3,"LIFE: "); txt_number(l3,sizeof l3,spc[0].pop); txt_append(l3,sizeof l3," "); txt_append(l3,sizeof l3,spc[0].name); txt_append(l3,sizeof l3,"S, "); txt_number(l3,sizeof l3,spc[1].pop); txt_append(l3,sizeof l3," "); txt_append(l3,sizeof l3,spc[1].name); txt_append(l3,sizeof l3,"S");
     scan_text(sc);
     int q = wd.weather==1 ? 4 : wd.weather==2 ? 5 : wd.weather==3 ? 6 : wd.hour==2 ? 3 : wd.city ? 2 : wd.grav!=1 ? 9 : (wd.tseed%3)==0 ? 0 : (wd.tseed%3)==1 ? 1 : 10;
     if(!endless && zone==0) q=11;
@@ -483,9 +483,9 @@ static void planet_card(volatile u16 *pg){                                      
         EW static char ta[56], tb[56], mk[56], q2[48], tl[32]; char nb[28]; ta[0]=tb[0]=0;
         for(int k=0;k<wd.ntr;k++){ trait_name(wd.tr[k],nb); char *d = k<2 ? ta : tb; if(d[0]) scat(d," + "); scat(d,nb); }
         weird_seen++; give_marks(mk);
-        scpy(tl,"??? "); scat(tl,world_name()); scat(tl," ???");
-        scpy(q2,"BOLT: "); scat(q2,mw_quip[wd.tr[0]%NMW]);
-        EW static char cm2[56]; scpy(cm2,pc_name[wd.cls]); if(hellw()){ scat(cm2," T"); ncat(cm2,hell_tier()); } scat(cm2,". "); scat(cm2,mood_name[wd.mood]);
+        txt_copy(tl,sizeof tl,"??? "); txt_append(tl,sizeof tl,world_name()); txt_append(tl,sizeof tl," ???");
+        txt_copy(q2,sizeof q2,"BOLT: "); txt_append(q2,sizeof q2,mw_quip[wd.tr[0]%NMW]);
+        EW static char cm2[56]; txt_copy(cm2,sizeof cm2,pc_name[wd.cls]); if(hellw()){ txt_append(cm2,sizeof cm2," T"); txt_number(cm2,sizeof cm2,hell_tier()); } txt_append(cm2,sizeof cm2,". "); txt_append(cm2,sizeof cm2,mood_name[wd.mood]);
         int n=0; ln[n++]=ta; if(tb[0]) ln[n++]=tb; ln[n++]=cm2; ln[n++]=sc;
         EW static char mk2[60]; if(mk[0]){ scpy(mk2,"IT CHANGED YOU: "); scat(mk2,mk); mk2[52]=0; ln[n++]=mk2; }
         ln[n++]="A RELIC SHRINE IS HIDDEN HERE. FIND IT!"; ln[n++]=q2;
@@ -512,6 +512,23 @@ static void planet_card(volatile u16 *pg){                                      
 #define GIFT_MAX 3
 #define GIFT_COOL (60*60*30)
 EW static u8 gift_n[NPO]; EW static s32 gift_until[NPO]; static u32 gift_world=0;   // in EWRAM: IWRAM is nearly full
+// The low bit of a local's variation is its look; the high bit records
+// whether this NPC has counted for the CURRENT census job.
+#define LOCAL_VISITED 0x80u
+static int local_line_index(const PObj *o){
+    // Unsigned before the modulo: high world seeds used to produce negative
+    // signed indices and read outside the 40-line dialogue table.
+    u32 k=(u32)((o->x>>16)*7+(o->y>>16)*13)+wd.tseed;
+    return (int)(k%NTALK);
+}
+static int local_job_visit(PObj *o){
+    if(pq_type!=5 || pq_done || (o->var&LOCAL_VISITED)) return 0;
+    o->var|=LOCAL_VISITED; pq_have++; return 1;
+}
+static void local_job_reset(void){
+    for(int i=0;i<NPO;i++) if(po[i].alive && po[i].kind==O_LOCAL)
+        po[i].var&=(u8)~LOCAL_VISITED;
+}
 static void local_talk(PObj *o){
     volatile u16 *pg=VISPG; const char *ln[2]; char g[40];
     int gi=(int)(o-po), cooling=0;
@@ -523,48 +540,100 @@ static void local_talk(PObj *o){
     static const char *const hate_ln[12]={"GO AWAY.","WE DO NOT LIKE BUGS. OR YOU.","YOUR SHIP IS UGLY.","THE LAST BUG HERE NEVER LEFT. JUST SAYING.","NO.",
         "PRICES DOUBLE WHEN YOU LOOK AT THEM.","DO NOT TOUCH ANYTHING.","I AM CALLING THE MAYOR. SHE BITES.","YOU SMELL LIKE SPACE.","LEAVE. NOW. PLEASE. NO, NOT PLEASE. LEAVE.",
         "WE HAD A NICE DAY UNTIL YOU CAME.","EVERYTHING HERE BITES. ME TOO."};
-    int li=(int)((o->x>>16)*7+(o->y>>16)*13+wd.tseed)%NTALK; ln[0] = wd.mood==MOOD_LOVE ? love_ln[li%12] : wd.mood==MOOD_HATE ? hate_ln[li%12] : talk_ln[li];
+    int li=local_line_index(o); ln[0] = wd.mood==MOOD_LOVE ? love_ln[li%12] : wd.mood==MOOD_HATE ? hate_ln[li%12] : talk_ln[li];
     if(wd.mood==MOOD_HATE || cooling) o->hp=0; else if(wd.mood==MOOD_LOVE && rndi(3)==0) o->hp=1;
     if(o->hp){ o->hp=0; if(++gift_n[gi]>=GIFT_MAX) gift_until[gi]=vbl_count+GIFT_COOL; int r=wr(4);
-        if(r==0){ gold+=5+dlv()*3; scpy(g,"HERE, TAKE "); ncat(g,5+dlv()*3); scat(g,"G. FOR THE LEGS."); }
-        else if(r==1){ Gear gg={IT_CRUMB,0,0,0,0,0}; add_gear(gg); scpy(g,"HAVE A CRUMB. I HAVE TOO MANY."); }
-        else if(r==2){ Gear gg={IT_BERRY,(u8)rndi(8),0,0,0,0}; add_gear(gg); scpy(g,"A BERRY. DO NOT ASK WHERE IT GREW."); }
-        else if(form==FORM_HUMAN && (tools_owned|0xFF)!=tools_owned && rndi(2)){ int tl; do tl=rndi(NTOOL); while((tools_owned>>tl)&1); tools_owned|=1u<<tl; scpy(g,"YOU HAVE HANDS! TAKE THIS: "); scat(g,tool_name[tl]); }
-        else { fame+=3; scpy(g,"I WILL TELL EVERYONE YOU ARE NICE. +FAME"); }
+        if(r==0){ gold+=5+dlv()*3; txt_copy(g,sizeof g,"HERE, TAKE "); txt_number(g,sizeof g,5+dlv()*3); txt_append(g,sizeof g,"G. FOR THE LEGS."); }
+        else if(r==1){ Gear gg={IT_CRUMB,0,0,0,0,0};
+            if(add_or_credit(gg,5+dlv()*3)) txt_copy(g,sizeof g,"HAVE A CRUMB. I HAVE TOO MANY.");
+            else { txt_copy(g,sizeof g,"BAG FULL! TAKE "); txt_number(g,sizeof g,5+dlv()*3); txt_append(g,sizeof g,"G INSTEAD."); } }
+        else if(r==2){ Gear gg={IT_BERRY,(u8)rndi(8),0,0,0,0};
+            if(add_or_credit(gg,5+dlv()*3)) txt_copy(g,sizeof g,"A BERRY. DO NOT ASK WHERE IT GREW.");
+            else { txt_copy(g,sizeof g,"BAG FULL! TAKE "); txt_number(g,sizeof g,5+dlv()*3); txt_append(g,sizeof g,"G INSTEAD."); } }
+        else if(form==FORM_HUMAN && (tools_owned|0xFF)!=tools_owned && rndi(2)){ int tl; do tl=rndi(NTOOL); while((tools_owned>>tl)&1); tools_owned|=1u<<tl; txt_copy(g,sizeof g,"HANDS! A GIFT: "); txt_append(g,sizeof g,tool_name[tl]); }
+        else { fame+=3; txt_copy(g,sizeof g,"EVERYONE WILL HEAR YOU WERE KIND. +FAME"); }
         ln[1]=g; card(pg,"A LOCAL",ln,2); sfx(7); }
     else if(cooling){ static const char *const t1[10]={"MY POCKETS ARE EMPTY. LOOK. EMPTY.","I GAVE YOU THE GOOD STUFF ALREADY.","YOU ARE VERY NICE. I AM VERY OUT OF THINGS.","I WOULD GIVE YOU MY SHELL BUT I NEED IT.","WE ARE PRETTY EVEN NOW, YOU AND ME.","I SPENT IT ALL ON SOUP. SORRY.","DID I NOT JUST SEE YOU? I DID.","MY KIDS ATE THE REST. THEY ARE LIKE THAT.","I AM A LOCAL, NOT A BANK.","I HAVE NOTHING LEFT BUT KIND WORDS."};
         static const char *const t2[10]={"MAYBE TRY ME AGAIN AFTER A NAP.","COME BY LATER. I MIGHT FIND SOMETHING.","THE GARDEN HAS MORE. GO LOOK.","ASK ME ANOTHER DAY. I WILL BE HERE.","GO SEE THE REST OF THE TOWN.","COME BACK WHEN I HAVE BAKED AGAIN.","I WILL HAVE MORE WHEN THE SUN MOVES.","GO ON. EXPLORE. I WILL KEEP YOUR SPOT.","TALK ANYTIME. JUST NO MORE GIFTS.","THE MAYOR MAY HAVE SOMETHING. SHE IS A MOTH."};
         ln[0]=t1[rndi(10)]; ln[1]=t2[rndi(10)]; card(pg,"A LOCAL",ln,2); }
-    else { char w[40]; scpy(w,"KNOWN FOR: "); scat(w,tagline[wd.tagline]); ln[1]=w; card(pg,"A LOCAL",ln,2); }
-    if(pq_type==5 && !pq_done && !cooling){ pq_have++; }
+    else { char w[40]; txt_copy(w,sizeof w,"KNOWN FOR: "); txt_append(w,sizeof w,tagline[wd.tagline]); ln[1]=w; card(pg,"A LOCAL",ln,2); }
+    // A census is about DIFFERENT residents, not repeatedly asking one.
+    // A resident still counts when their gift cooldown is active.
+    local_job_visit(o);
 }
 // ---------------------------------------------------------------- the bounty office: a job per planet
 static void job_text(char *b){
     static const char *const jt[11]={"","SQUASH ","BEAT ","DIG UP ","WIN THE RACE","TALK TO ","HUNT ","MINE ","KART GRAND PRIX","SEARCH ","BRING "};
     scpy(b,jt[pq_type]); if(pq_type!=4 && pq_type!=8){ ncat(b,pq_need); scat(b," "); }
-    switch(pq_type){ case 1: scat(b,"SLUGS"); break; case 2: scat(b,"BEETLES"); break; case 3: scat(b,"FOSSILS"); break; case 5: scat(b,"LOCALS"); break; case 9: scat(b,"PLANTS"); break; case 6: scat(b,spc[0].name); scat(b,"S"); break; case 7: scat(b,"ORE NODES"); break; case 10: scat(b,ore_def[pq_ore].name); break; }
+    switch(pq_type){ case 1: scat(b,"SLUGS"); break; case 2: scat(b,"BEETLES"); break; case 3: scat(b,"FOSSILS"); break; case 5: scat(b,"DIFFERENT LOCALS"); break; case 9: scat(b,"PLANTS"); break; case 6: scat(b,spc[0].name); scat(b,"S"); break; case 7: scat(b,"ORE NODES"); break; case 10: scat(b,ore_def[pq_ore].name); break; }
 }
 static void job_tick(void){                                                           // called when a counter moves: pays out the moment the job is done
     if(!pq_type || pq_done) return;
     if(pq_type==4 ? race_best>0 : pq_type==8 ? kart_won : pq_have>=pq_need){ pq_done=1; gold+=pq_gold; fame+=8; gain_xp(10+dlv()*3); st_uniq++; ach_check();
         char b[40]; scpy(b,"JOB DONE! THE OFFICE WIRED "); ncat(b,pq_gold); scat(b,"G. BEEP."); show_msg(b); sfx(6); save_game(); }
 }
+/* Build the menu from the actual remaining resources on the planet.
+   The counters are temporary menu state; no extra object or save slots. */
+EW static u8 pb_count[11],pb_choices[10],pb_ore;
+static void local_offer_count(u8 *count,int kind,int var,int mineable){
+    switch(kind){
+    case O_SLUG:count[1]++;break;
+    case O_BEETLE:count[2]++;break;
+    case O_FOSSIL:count[3]++;break;
+    case O_RACE:count[4]=count[8]=1;break;
+    case O_LOCAL:count[5]++;break;
+    case O_CRIT:if(var==0)count[6]++;break;
+    case O_TREE:case O_ROCK:case O_WEB:case O_FLOWER:if(mineable)count[7]++;break;
+    case O_PLANT:count[9]++;break;
+    }
+}
+static int local_offer_need(int type,int available,int extra){
+    static const u8 need[11]={0,3,1,1,1,3,2,3,1,4,3};
+    if(type<1||type>10||available<1)return 0;
+    int n=need[type]+((type==1||type==5||type==7||type==9)?extra:0);
+    return n>available?available:n;
+}
+static int local_offer_prepare(void){
+    memset(pb_count,0,sizeof pb_count);
+    int ore_available[NORE], tool=ore_tool_eff(), n=0;
+    for(int o=0;o<NORE;o++)ore_available[o]=ore_n[o];
+    for(int i=0;i<NPO;i++){
+        PObj *o=&po[i];if(!o->alive)continue;
+        int ore=o->kind==O_ROCK?ore_of(o->x,o->y):-1;
+        int ok=ore<0||ore_need_tool(ore)<=tool;
+        local_offer_count(pb_count,o->kind,o->var,ok);
+        if(ore>=4&&ore<NORE&&ok)ore_available[ore]++;
+    }
+    pb_ore=4;
+    for(int o=4;o<NORE;o++)if(ore_available[o]>0&&ore_available[o]>=ore_available[pb_ore])pb_ore=(u8)o;
+    pb_count[10]=(u8)(ore_available[pb_ore]>9?9:ore_available[pb_ore]);
+    for(int t=1;t<=10;t++)if(pb_count[t])pb_choices[n++]=(u8)t;
+    return n;
+}
+static void local_offer_row(int row,char *b,int *c){
+    static const char *const name[11]={"","SLUG HUNT","BEETLE HUNT","FOSSIL SEARCH","FOOT RACE","TOWN CENSUS","WILDLIFE HUNT","RESOURCE SURVEY","KART RACE","FORAGE","ORE DELIVERY"};
+    int type=pb_choices[row];scpy(b,name[type]);
+    if(type==10){scat(b,": ");scat(b,ore_def[pb_ore].name);}
+    else if(type!=4&&type!=8){scat(b,"  AVAILABLE ");ncat(b,pb_count[type]);}
+    *c=C_WHITE;
+}
 static void bounty_office(volatile u16 *pg){
     const char *ln[4]; char j[48], p[40];
     if(pq_type==10 && !pq_done){ pq_have=ore_n[pq_ore]; if(pq_have>=pq_need){ ore_take(pq_ore,pq_need); pq_have=pq_need; job_tick(); } }       // a delivery job: hand the ore over here
     if(pq_type && !pq_done){ job_text(j); scpy(p,"SO FAR: "); if(pq_type==4||pq_type==8) scat(p, (pq_type==8?kart_won:race_best)?"WON":"NOT YET"); else { ncat(p,pq_have); scat(p,"/"); ncat(p,pq_need); }
-        ln[0]="YOUR JOB IS STILL OPEN:"; ln[1]=j; ln[2]=p; card(pg,"BOUNTY OFFICE",ln,3); return; }
-    // a new job that this planet can actually offer
-    int tries=0; do { pq_type=1+wr(7); tries++; { int rp=0; for(int i=0;i<NPO;i++) if(po[i].alive && po[i].kind==O_RACE) rp=1; if(rp && wr(3)==0) pq_type=8; } if(pq_type!=8 && wr(6)==0) pq_type=9; else if(pq_type<8 && wr(5)==0) pq_type=10;   // a planet with a race post can offer the kart job
-        if(pq_type==2 && !wd.beetles) pq_type=0; if(pq_type==3 && !wd.fossils) pq_type=0; if(pq_type==5 && !city_r) pq_type=0; if(pq_type==6 && spc[0].temper==0 && wr(2)) pq_type=0;
-        if(pq_type==10){ int cand[NORE], nc=0, hab=ore_habitat(); for(int o=4;o<NORE;o++) if((ore_hab[o]&hab) && ore_need_tool(o)<=ore_tool_eff()) cand[nc++]=o; if(nc){ pq_ore=(u8)cand[wr(nc)]; } else pq_type=0; }      // an ore this world has and your tool can cut
-    } while(!pq_type && tries<10);
-    if(!pq_type) pq_type=1;
-    static const u8 need[11]={0,3,1,1,1,3,2,3,1,4,3}; pq_need=need[pq_type]+(pq_type==1||pq_type==5||pq_type==7||pq_type==9 ? wr(3) : 0); pq_have=0;
-    { static const u8 kk[11]={0,O_SLUG,O_BEETLE,O_FOSSIL,0,O_LOCAL,O_CRIT,O_TREE,0,O_PLANT,0}; int have=0;                    // never ask for more than the planet has
-      if(pq_type!=4 && pq_type!=8 && pq_type!=10) for(int i=0;i<NPO;i++) if(po[i].alive && (po[i].kind==kk[pq_type] || (pq_type==7 && po[i].kind>=O_TREE && po[i].kind<=O_FLOWER)) && (pq_type!=6 || po[i].var==0)) have++;
-      if(pq_type==10) pq_need=3+wr(4)+ore_def[pq_ore].tier/2;
-      if(pq_type!=4 && pq_type!=8 && pq_type!=10 && pq_need>have) pq_need = have>0 ? have : 1; } pq_done=0; pq_gold=20+dlv()*8+pq_need*6+(pq_type==4?30:pq_type==8?70:0); if(pq_type==10) pq_gold=20+dlv()*4+pq_need*ore_def[pq_ore].price*2;       // a delivery pays double the market
+        ln[0]="YOUR JOB IS STILL OPEN:"; ln[1]=j; ln[2]=p; card(pg,"BOUNTY OFFICE",ln,3);
+        if(confirm(pg,"ABANDON THIS LOCAL JOB?","NO REWARD FOR UNFINISHED WORK")){pq_type=0;pq_done=0;}return; }
+    // Choose a viable activity instead of accepting a random or impossible job.
+    int n=local_offer_prepare(),sel=0;
+    if(!n){ln[0]="NO WORK AVAILABLE ON THIS WORLD.";ln[1]="TRY ANOTHER PLANET OR RETURN LATER.";card(pg,"BOUNTY OFFICE",ln,2);return;}
+    list_desc=0;
+    if(list_pick(pg,"CHOOSE LOCAL WORK",n,local_offer_row,&sel,"A: TAKE JOB  B: BACK")<0)return;
+    pq_type=pb_choices[sel];pq_need=local_offer_need(pq_type,pb_count[pq_type],wr(3));
+    pq_have=0; if(pq_type==5) local_job_reset();
+    if(pq_type==10){pq_ore=pb_ore;pq_need=pb_count[10]<3?pb_count[10]:3;}
+    pq_done=0;
+    pq_gold=20+dlv()*8+pq_need*6+(pq_type==4?30:pq_type==8?70:0);
+    if(pq_type==10)pq_gold=20+dlv()*4+pq_need*ore_def[pq_ore].price*2;
     job_text(j); scpy(p,"PAYS "); ncat(p,pq_gold); scat(p,"G AND FAME. WE WIRE IT. BEEP.");
     ln[0]="THE CLERK SLIDES YOU A NOTE:"; ln[1]=j; ln[2]=p; ln[3]= pq_type==8 ? "GO TO THE RACE POST. B = BOOST. BEAT THE PAR" : "(IT IS PAID WHEN IT IS DONE. NO TRIPS BACK)"; card(pg,"BOUNTY OFFICE",ln,4); sfx(2);
 }
@@ -594,13 +663,13 @@ static void market_(volatile u16 *pg){
 }
 #define NGOS 32
 static const char *const gossip[NGOS]={"THE BEETLES HATE SIDESTEPS. JUST SAYING.","A PIRATE DOCKED LAST WEEK. HE TIPPED WELL.","THE RUINS OPEN FOR A RIDDLE. MOST GET IT WRONG.","RELICS SELL BEST AT TECH STATIONS.",
-    "THE OFFICE WIRES GOLD THE SECOND A JOB IS DONE.","CURIOUS CREATURES WALK UP TO YOU. TIMID ONES RUN.","HOSTILE ONES BITE. BITE THEM BACK.","DRONE OUTPOSTS HOLD THE DROID'S MEMORY.",
-    "THE RACE PAR IS BEATABLE. BARELY.","HIVES FEED THE BEAST. SMASH THEM.","THE BARTENDER IS A BEETLE. ARM WRESTLE HIM.","SELL SILK TO FARMERS. SELL FOOD TO MINERS.",
+    "THE OFFICE PAYS AS SOON AS YOUR JOB IS DONE.","CURIOUS CREATURES WALK UP TO YOU. TIMID ONES RUN.","HOSTILE ONES BITE. BITE THEM BACK.","THE OLD OUTPOSTS HUM A FORGOTTEN TUNE.",
+    "THE RACE PAR IS BEATABLE. BARELY.","MACHINES HUM DEEP UNDER THE HILLS.","THE BARTENDER IS A BEETLE. ARM WRESTLE HIM.","SELL SILK TO FARMERS. SELL FOOD TO MINERS.",
     "THE NEXT CLUSTER IS A JUMP AWAY, ONCE THE KING FALLS.","SOMEONE SAW A SHIP IN THE SKY. IT WAS YOURS.","THERE IS SOUP. THERE IS ALWAYS SOUP.","A GOOD ROUND BUYS YOU FAME. FAME BUYS PERKS.",
     "LOCALS GIVE GIFTS WHEN THEY LIKE YOU. NOT TOO MANY.","IF THE LOCALS HATE YOU, THEY HIDE THEIR GOODS.","THE KART CLUB PAYS FOR WINS, NOT FOR EFFORT.","A SCANNER FINDS THE RICH VEINS. THEY BLINK.",
     "WEIRD WORLDS CAN CHANGE YOU. SOMETIMES FOR GOOD.","THE SHRINE IN A WEIRD WORLD HIDES A RELIC.","FOSSILS TAKE A FEW DIGS. KEEP SWINGING.","PRICES SWING FROM TOWN TO TOWN. BUY LOW.",
-    "DO NOT SELL THE LAST BERRY. YOU WILL WANT IT.","THE DROID KNOWS WHAT TO DO NEXT. ASK HIM.","THE BEAST GROWS WHEN YOU IGNORE ITS HIVES.","THE ANT QUEEN KEPT A MAP. SO THEY SAY.",
-    "A FULL HOLD EARNS NOTHING. SELL IT OFF.","THE SCAN SHOWS GRAVITY AND HEAT. READ IT.","FAME GIVES PERKS. START: FEATS AND EXTRAS.","A WARM CANTINA IS A FINE PLACE TO BE. STAY A WHILE."};
+    "DO NOT SELL THE LAST BERRY. YOU WILL WANT IT.","THE DROID KNOWS WHAT TO DO NEXT. ASK HIM.","THE KING BUILT HIS WALLS FROM OLD METAL.","THE ANT QUEEN KEPT A MAP. SO THEY SAY.",
+    "FULL HOLD? THE YARD CAN EXPAND YOUR SHIP.","THE SCAN SHOWS GRAVITY AND HEAT. READ IT.","FAME GIVES PERKS. START: FEATS AND EXTRAS.","A WARM CANTINA IS A FINE PLACE TO BE. STAY A WHILE."};
 EW static u32 gossip_seen;                                                                // the rumours you have already heard (not saved); when you have heard them all, they start again
 static const char *gossip_dir(s32 dx, s32 dy){                                           // which way from here: north is up the map (+y), east is +x
     s32 ax=dx<0?-dx:dx, ay=dy<0?-dy:dy; int n = ay*5 >= ax*2, e = ax*5 >= ay*2;           // a diagonal when both axes pull
@@ -623,9 +692,26 @@ static int gossip_need(char *b){                                                
     if(hearts*2<maxh){ scpy(b,"YOU LOOK HURT. THE SHIP CAN HEAL YOU."); return 1; }
     if(food<30){ scpy(b,"YOU LOOK HUNGRY. THE SOUP IS 8G."); return 1; }
     if(cargo_n()>=cargo_cap+ship_hold_bonus()){ scpy(b,"YOUR HOLD IS FULL. THE MARKET BUYS."); return 1; }
-    if(beast_stage>=3 && data_cores<8){ scpy(b,"OUTPOSTS DONE: "); ncat(b,data_cores); scat(b," OF 8. RED MARKS."); return 1; }
-    if(zone_cleared && zone<5 && !endless){ scpy(b,"THIS WORLD IS FREE. TAKE THE AUTOPILOT."); return 1; }
-    if(gold>=200 && fame<10){ scpy(b,"BUY A ROUND. A RICH BUG NEEDS FRIENDS."); return 1; }
+    // Never spoil the DAWN before its memories, or point to a hive already
+    // defeated. Use the same chapter gate as Bolt's actual ship dialogue.
+    switch(bolt_next_step()){
+    case 0: scpy(b,"CAGED BUGS WAIT BELOW. FOLLOW THE DOOR."); return 1;
+    case 1: scpy(b,"FREE WORLD? AUTOPILOT TO THE NEXT STAR."); return 1;
+    case 2: scpy(b,"THE ANTHILL HOLDS THE LAST PRISONERS."); return 1;
+    case 3: scpy(b,"THE KING'S MACHINE STILL FLIES. LAUNCH."); return 1;
+    case 4:
+        txt_copy(b,40,"HIVE ");
+        txt_number(b,40,hive_done+1);
+        txt_append(b,40," OF 5. FIND THE RED STAR.");
+        return 1;
+    case 5:
+        txt_copy(b,40,"BOLT'S MEMORIES: ");
+        txt_number(b,40,data_cores);
+        txt_append(b,40,"/8. RED HATCHES.");
+        return 1;
+    case 6: scpy(b,"HIVES DOWN. BOLT KNOWS THE WORD."); return 1;
+    case 7: scpy(b,"THE DAWN IS FREE. MORE BUGS NEED HELP."); return 1;
+    }
     return 0;
 }
 static void gossip_talk(volatile u16 *pg){

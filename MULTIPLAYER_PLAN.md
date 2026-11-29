@@ -128,7 +128,7 @@ The actual two-PC-game test passed in sparring **and** co-op mode: both machines
 
 ### M2 — GBA link cable, two-player space combat
 
-**Implementation foundation (separate draft PR):** `link/gba_link.h/.c`
+**Standalone GBA link foundation:** `link/gba_link.h/.c`
 provides the GBA-only 16-bit SIO packet/Ready semantics (six 16-bit
 words, seed/tick/seq, CRC16, separate Ready/Active, timeout and recovery);
 `link/gba_sio.h/.c` implements optional register-mode 16-bit MULTIPLAYER

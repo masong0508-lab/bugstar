@@ -4,14 +4,60 @@
 // sub-pixel place, the sun as a smooth disc with glow, planets and moons shaded per window pixel from the game's own sphere tables. It only READS the game.
 // pc_sncomp.inc (in pc_hw.c) shows it where the page still holds what was drawn at that moment (ships, rocks, station, HUD, cockpit stay the game's own).
 #include <stdlib.h>
-typedef struct { int w,h,hn; uint32_t *buf; long f[2]; uint8_t snap[2][240*128]; uint8_t ok[256]; int sunx,suny; uint8_t snap2[2][240*128]; uint8_t *msk; long f2[2]; uint32_t *ibuf; uint8_t foot[2][240*128], fval[2][240*128]; long ff[2]; uint8_t snapc[2][240*128]; long fc[2]; int cpmode[2]; } PcSNat;
-extern double pc_now_ms(void); extern void pc_vrec(int,double,double); extern double pc_cpu_ms(void); extern PcSNat pc_sn; extern int pc_nat_w, pc_nat_h; extern int pc_v3d_classic(void), pc_v3d_ultra(void); extern long pc_frames(void);
+typedef struct { int w,h,hn; uint32_t *buf; long f[2]; uint8_t snap[2][240*128]; uint8_t ok[256]; int sunx,suny; uint8_t snap2[2][240*128]; uint8_t *msk; long f2[2]; uint32_t *ibuf; uint8_t foot[2][240*128], fval[2][240*128]; long ff[2]; uint8_t snapc[2][240*128]; long fc[2]; int cpmode[2]; int ix0,iy0,ix1,iy1; } PcSNat;
+extern double pc_now_ms(void); extern void pc_vrec(int,double,double); extern double pc_cpu_ms(void); extern PcSNat pc_sn; extern int pc_nat_w, pc_nat_h; extern int pc_v3d_classic(void), pc_v3d_ultra(void), pc_sn_dirty_on(void); extern long pc_frames(void);
 typedef void (*PcParFn3)(void*,int,int); extern void pc_par_chunk(int total, int chunk, PcParFn3 fn, void *ctx);
 typedef struct { int cx,cy,r,Lx,Ly,Lz,rot; const u8 *noise; } SnCall;
 static SnCall sn_calls[40]; static int sn_nc, sn_rec; static uint32_t sn_pal[256];
+// The native background and effects have one buffer. Publish their completed
+// bitmap page before vsync presents it, rather than combining the new buffers
+// with the previous page for one blank. Only a fully drawn space frame may
+// publish; menus, catch-up steps and other early returns leave no ready page.
+static int sn_ready_page=-1;
+static void pc_sn_frame_begin(void){ sn_ready_page=-1; }
+static void pc_sn_frame_end(volatile unsigned short *pg){ sn_ready_page=((uintptr_t)pg)>=GBAA(0x0600A000u)?1:0; }
+static void pc_sn_publish(int page){
+    int ready=sn_ready_page; sn_ready_page=-1;
+    if(ready!=page || page<0 || page>1 || pc_v3d_classic() ||
+       (REG_DISPCNT&7)!=4 || pc_sn.w<=240 || pc_sn.h<=160 ||
+       pc_sn.w!=pc_nat_w || pc_sn.h!=pc_nat_h) return;
+    long frame=pc_frames();
+    if(pc_sn.f[page]!=frame || pc_sn.f2[page]!=frame ||
+       pc_sn.ff[page]!=frame || pc_sn.fc[page]!=frame) return;
+    REG_DISPCNT=(REG_DISPCNT&~(1<<4))|(page<<4);
+}
 static void pc_sn_begin(void){ sn_nc=0; sn_rec = pc_nat_w>240 && pc_nat_h>160 && !pc_v3d_classic(); }
 static void pc_sn_rec(int cx,int cy,int r,int Lx,int Ly,int Lz,int rot,const u8 *noise){ if(!sn_rec || sn_nc>=40) return; SnCall *c=&sn_calls[sn_nc++]; c->cx=cx; c->cy=cy; c->r=r; c->Lx=Lx; c->Ly=Ly; c->Lz=Lz; c->rot=rot; c->noise=noise; }
-typedef struct { int W,H; double sx,sy; SnCall *c; uint32_t *buf; } SnCtx;
+// Planet longitude sampling is the same for every output row. Keep one
+// small, reusable column table (about 24 KiB at 960 pixels), instead of
+// repeating divisions and coordinate-to-sphere lookups in every pixel.
+typedef struct { double nx, nx2, fx; int kx0; } SnXCol;
+static SnXCol *sn_xcols; static size_t sn_xcap;
+// Per-texel surface colour and light response are constant throughout a
+// rendered sphere, but otherwise recalculated four times for every output
+// pixel. One reusable 128x128 table (128 KiB) serves all bodies in a frame;
+// it is filled before dispatching workers, then read-only while they draw.
+typedef struct { int shade, lit; } SnShade;
+static SnShade *sn_shade_tab;
+typedef struct { int W,H; double sx,sy; SnCall *c; uint32_t *buf; const SnXCol *xcols; const SnShade *shade; } SnCtx;
+static inline SnShade sn_shade_sample(const SnCall *c,int xx,int yy,int cloud_rot){
+    const int kk=(yy<<7)|xx, nz=sph_z[kk]; SnShade p;
+    if(nz<10){ p.shade=-1; p.lit=0; return p; }
+    const int nx_=(xx-64)*4, ny_=(64-yy)*4;
+    int lit=(nx_*c->Lx + ny_*c->Ly - nz*c->Lz)>>14;
+    int v=sph_v[kk], u=sph_u[kk], t=c->noise[(v<<7)|((u+c->rot)&127)];
+    int base=t>=8 ? 50+t*4 : 14+t*3;
+    if(v<4 || v>59) base=100+t;
+    int cl=(pl_noise+16384)[(v<<7)|((u+cloud_rot)&127)];
+    if(cl>10) base += ((cl-9)*(124-base))>>3;
+    int dd=lit+40; if(dd<0) dd=0; if(dd>256) dd=256;
+    int shade=((base*dd)>>8)+4; if(shade>127) shade=127;
+    p.shade=shade; p.lit=lit; return p;
+}
+static void sn_shade_prepare(const SnCall *c,int cloud_rot){
+    for(int yy=0;yy<128;yy++) for(int xx=0;xx<128;xx++)
+        sn_shade_tab[(yy<<7)|xx]=sn_shade_sample(c,xx,yy,cloud_rot);
+}
 static inline uint32_t sn_mix(uint32_t a, uint32_t b, int f){ if(f<0) f=0; if(f>256) f=256; uint32_t rb=((a&0xFF00FF)*(256-f)+(b&0xFF00FF)*f)>>8, g=((a&0xFF00)*(256-f)+(b&0xFF00)*f)>>8; return (rb&0xFF00FF)|(g&0xFF00); }
 // a soft round dot / thick segment with coverage, over what is there
 static void sn_seg(uint32_t *buf, int W, int H, double x0, double y0, double x1, double y1, double rad, uint32_t col, double a0, double a1){
@@ -25,22 +71,22 @@ static void sn_seg(uint32_t *buf, int W, int H, double x0, double y0, double x1,
 static void sn_rows(void *vc, int lo, int hi){
     SnCtx *k=(SnCtx*)vc; SnCall *c=k->c; int W=k->W; double sx=k->sx, sy=k->sy; double R=c->r+0.5, cxp=c->cx+0.5, cyp=c->cy+0.5;
     int y0=(int)((cyp-R-1)*sy); if(y0<0) y0=0; int x0=(int)((cxp-R-1)*sx); if(x0<0) x0=0; int x1=(int)((cxp+R+1)*sx)+1; if(x1>W) x1=W;
-    static const double dummy=0; (void)dummy;
+    // These values depend on the sphere or scanline, not the pixel.
+    const int cloud_rot=c->rot+(int)(vbl_count>>5)+40;
     for(int Y=y0+lo;Y<y0+hi;Y++){ double gy=(Y+0.5)/sy, ny=(gy-cyp)/R;
-        for(int X=x0;X<x1;X++){ double gx=(X+0.5)/sx, nx=(gx-cxp)/R, q=nx*nx+ny*ny; if(q>=1.0) continue; double d=__builtin_sqrt(q);
+        double ny2=ny*ny, ky=(ny+1)*64-0.5; int ky0=(int)__builtin_floor(ky); double fy=ky-ky0;
+        for(int X=x0;X<x1;X++){
+            double nx,nx2,fx; int kx0;
+            if(k->xcols){ const SnXCol *v=&k->xcols[X]; nx=v->nx; nx2=v->nx2; fx=v->fx; kx0=v->kx0; }
+            else { double gx=(X+0.5)/sx; nx=(gx-cxp)/R; nx2=nx*nx;
+                   double kx=(nx+1)*64-0.5; kx0=(int)__builtin_floor(kx); fx=kx-kx0; }
+            double q=nx2+ny2; if(q>=1.0) continue; double d=__builtin_sqrt(q);
             double a=(1.0-d)*R*sx+0.5; if(a<=0) continue; if(a>1) a=1;
-            double kx=(nx+1)*64-0.5, ky=(ny+1)*64-0.5; int kx0=(int)__builtin_floor(kx), ky0=(int)__builtin_floor(ky); double fx=kx-kx0, fy=ky-ky0;
             double sh=0, nzs=0, lits=0;
             for(int j=0;j<4;j++){ int xx=kx0+(j&1), yy=ky0+(j>>1); double w=((j&1)?fx:1-fx)*((j>>1)?fy:1-fy); if(xx<0) xx=0; if(xx>127) xx=127; if(yy<0) yy=0; if(yy>127) yy=127;
-                int kk=(yy<<7)|xx, nz=sph_z[kk]; double s; int lit;
-                if(nz<10){ s=-1; lit=0; } else {
-                    int nx_=(xx-64)*4, ny_=(64-yy)*4; lit=(nx_*c->Lx + ny_*c->Ly - nz*c->Lz)>>14; int v=sph_v[kk], u=sph_u[kk]; int t=c->noise[(v<<7)|((u+c->rot)&127)];
-                    int base = t>=8 ? 50+t*4 : 14+t*3; if(v<4 || v>59) base=100+t;
-                    int cl=(pl_noise+16384)[(v<<7)|((u+c->rot+(int)(vbl_count>>5)+40-c->rot)&127)]; (void)cl;
-                    int crot=c->rot+(int)(vbl_count>>5)+40; cl=(pl_noise+16384)[(v<<7)|((u+crot)&127)];
-                    if(cl>10) base += ((cl-9)*(124-base))>>3;
-                    int dd=lit+40; if(dd<0) dd=0; if(dd>256) dd=256; s=((base*dd)>>8)+4; if(s>127) s=127; }
-                sh+=w*s; nzs+=w*nz; lits+=w*lit; }
+                int kk=(yy<<7)|xx, nz=sph_z[kk];
+                SnShade sample=k->shade ? k->shade[kk] : sn_shade_sample(c,xx,yy,cloud_rot);
+                sh+=w*sample.shade; nzs+=w*nz; lits+=w*sample.lit; }
             uint32_t col;
             if(sh<0 || nzs<10) col=sn_pal[48]; else {
                 double lv=sh*113.0/128.0/16.0; if(lv<0) lv=0; if(lv>7) lv=7; int i=(int)lv; if(i>6) i=6; col=sn_mix(sn_pal[40+i],sn_pal[41+i],(int)((lv-i)*256));
@@ -64,7 +110,20 @@ static void pc_sn_native(volatile unsigned short *pg, int vpx, int vpy, int stk)
         if(!next_msk) return; pc_sn.msk=next_msk;
         bcap=need;
     }
-    memset(pc_sn.msk,0,need); memset(pc_sn.ibuf,0,need*sizeof(*pc_sn.ibuf));
+    // Clear only last frame's native-effects rectangles; ordinary frames draw
+    // a small crosshair/laser/pickup region into a much larger 3D image.
+    // On resize (or opt-out), clear the whole buffer before changing stride.
+    static int last_iw,last_ih;
+    if(!pc_sn_dirty_on() || last_iw!=W || last_ih!=hn){
+        memset(pc_sn.ibuf,0,need*sizeof(*pc_sn.ibuf));
+    } else if(pc_sn.ix0<pc_sn.ix1 && pc_sn.iy0<pc_sn.iy1){
+        size_t span=(size_t)(pc_sn.ix1-pc_sn.ix0)*sizeof(*pc_sn.ibuf);
+        for(int Y=pc_sn.iy0;Y<pc_sn.iy1;Y++)
+            memset(pc_sn.ibuf+(size_t)Y*W+pc_sn.ix0,0,span);
+    }
+    last_iw=W; last_ih=hn;
+    pc_sn.ix0=W; pc_sn.iy0=hn; pc_sn.ix1=pc_sn.iy1=0;
+    memset(pc_sn.msk,0,need);
     for(int i=0;i<256;i++){ u16 c=BG_PAL[i]; int r=c&31, g=(c>>5)&31, b=(c>>10)&31; sn_pal[i]=(uint32_t)(r<<3|r>>2)<<16|(uint32_t)(g<<3|g>>2)<<8|(uint32_t)(b<<3|b>>2); }
     double sx=W/240.0, sy=H/160.0; uint32_t *buf=pc_sn.buf; uint32_t bk=sn_pal[0]; for(size_t i=0;i<need;i++) buf[i]=bk;
     pc_sg_space_back(buf,W,hn,sx,sy);          // nebulae and a far galaxy behind the stars (pc_sprgen_game.inc)
@@ -86,12 +145,58 @@ static void pc_sn_native(volatile unsigned short *pg, int vpx, int vpy, int stk)
               if(d>12.3){ double g=1.0-(d-12.3)/5.7; if(g>0){ g=g*g*0.4; *p=sn_mix(*p,sn_pal[50],(int)(g*256)); } continue; }
               uint32_t col = d<4.5 ? sn_pal[49] : d<7.5 ? sn_mix(sn_pal[49],sn_pal[50],(int)((d-4.5)/3*256)) : d<10.5 ? sn_mix(sn_pal[50],sn_pal[51],(int)((d-7.5)/3*256)) : sn_pal[51];
               double a=(12.3-d)*sx; if(a>1) a=1; *p=sn_mix(*p,col,(int)(a*256)); } } } }
-    // planets and moons, in the order the game drew them
-    for(int i=0;i<sn_nc;i++){ SnCall *c=&sn_calls[i]; SnCtx k; k.W=W; k.H=hn; k.sx=sx; k.sy=sy; k.c=c; k.buf=buf;
+    // planets and moons, in the order the game drew them. Build the shared
+    // longitude table BEFORE dispatching workers; workers only read it.
+    // BUGSTAR_SN_XCACHE=0 retains the original per-pixel path for exact
+    // visual and performance A/B regression tests.
+    static int xcache_on=-1;
+    if(xcache_on<0){ const char *e=getenv("BUGSTAR_SN_XCACHE"); xcache_on=!(e && e[0]=='0' && !e[1]); }
+    if(xcache_on && (size_t)W>sn_xcap && (size_t)W<=SIZE_MAX/sizeof(*sn_xcols)){
+        SnXCol *next=realloc(sn_xcols,(size_t)W*sizeof(*sn_xcols));
+        if(next){ sn_xcols=next; sn_xcap=(size_t)W; }
+    }
+    // Tiny moons use fewer than 16k output samples; preparing the whole
+    // texture for those would be slower. Large visible bodies amortize the
+    // per-texel work across thousands of four-sample output pixels.
+    static int shadecache_on=-1;
+    if(shadecache_on<0){ const char *e=getenv("BUGSTAR_SN_SHADECACHE"); shadecache_on=!(e && e[0]=='0' && !e[1]); }
+    int shade_tables=0;
+    for(int i=0;i<sn_nc;i++){ SnCall *c=&sn_calls[i]; SnCtx k; k.W=W; k.H=hn; k.sx=sx; k.sy=sy; k.c=c; k.buf=buf; k.xcols=xcache_on && sn_xcap>=(size_t)W ? sn_xcols : NULL; k.shade=NULL;
         int y0=(int)((c->cy+0.5-c->r-1.5)*sy); if(y0<0) y0=0; int y1=(int)((c->cy+0.5+c->r+1.5)*sy)+1; if(y1>hn) y1=hn; if(y1<=y0) continue;
+        double R=c->r+0.5, cxp=c->cx+0.5;
+        int x0=(int)((cxp-R-1)*sx), x1=(int)((cxp+R+1)*sx)+1;
+        if(x0<0) x0=0; if(x1>W) x1=W;
+        if(x1<=x0) continue;  // fully off-screen: neither the cache nor the row worker has work
+        if(shadecache_on && (size_t)(x1-x0)*(size_t)(y1-y0)>=16384u){
+            if(!sn_shade_tab) sn_shade_tab=malloc(128u*128u*sizeof(*sn_shade_tab));
+            if(sn_shade_tab){
+                sn_shade_prepare(c,c->rot+(int)(vbl_count>>5)+40);
+                k.shade=sn_shade_tab; shade_tables++;
+            }
+        }
+        if(k.xcols){
+            for(int X=x0;X<x1;X++){ SnXCol *v=&sn_xcols[X];
+                double gx=(X+0.5)/sx, nx=(gx-cxp)/R, kx=(nx+1)*64-0.5;
+                v->nx=nx; v->nx2=nx*nx; v->kx0=(int)__builtin_floor(kx); v->fx=kx-v->kx0;
+            }
+        }
         pc_par_chunk(y1-y0,8,sn_rows,&k); pc_sg_space_planet(buf,W,hn,sx,sy,c,i); }
     memset(pc_sn.ok,0,256); static const unsigned char okv[]={0,3,4,5,40,41,42,43,44,45,46,47,48,49,50}; for(unsigned i=0;i<sizeof okv;i++) pc_sn.ok[okv[i]]=1;
-    int t=((uintptr_t)pg)>=GBAA(0x0600A000u)?1:0; pc_sn.w=W; pc_sn.h=H; pc_sn.hn=hn; memcpy(pc_sn.snap[t],(const void*)pg,240*128); pc_sn.f[t]=pc_frames(); pc_vrec(2,pc_now_ms()-sn_t0,pc_cpu_ms()-sn_c0);
+    int t=((uintptr_t)pg)>=GBAA(0x0600A000u)?1:0; pc_sn.w=W; pc_sn.h=H; pc_sn.hn=hn; memcpy(pc_sn.snap[t],(const void*)pg,240*128); pc_sn.f[t]=pc_frames();
+    double render_ms=pc_now_ms()-sn_t0, render_cpu_ms=pc_cpu_ms()-sn_c0;
+    pc_vrec(2,render_ms,render_cpu_ms);
+    // Optional native-space benchmark records time spent building actual
+    // space frames, not merely the final GPU/bitmap compositor pass.
+    static int bench_on=-1; static double bench_wall, bench_cpu; static int bench_frames, bench_tables;
+    if(bench_on<0) bench_on=getenv("PC_SN_BENCH")!=NULL;
+    if(bench_on){
+        bench_wall+=render_ms; bench_cpu+=render_cpu_ms; bench_tables+=shade_tables;
+        if(++bench_frames==120){
+            fprintf(stderr,"space-native bench %dx%d: avg wall %.3f ms cpu %.3f ms over %d frames (shade tables %d)\n",
+                W,H,bench_wall/bench_frames,bench_cpu/bench_frames,bench_frames,bench_tables);
+            bench_wall=bench_cpu=0; bench_frames=bench_tables=0;
+        }
+    }
 }
 
 // the rest of the space view's wireframes (dust, station, rocks) at window resolution: drawn onto the same picture as the background (anti-aliased), and a mask
@@ -175,6 +280,12 @@ static inline void io_add(uint32_t *p, uint32_t col, double f){ if(f<=0) return;
 // a line (hw = half thickness, native pixels) with an anti-aliased edge, over the layer; gl/ga: an additive glow that many pixels wide (ULTRA)
 static void io_line(double x0,double y0,double x1,double y1,double hw,uint32_t col,double alpha,double gl,double ga){
     int W=pc_sn.w, H=pc_sn.hn; double ex=hw+gl+1.5; int xa=(int)((x0<x1?x0:x1)-ex), xb=(int)((x0<x1?x1:x0)+ex)+1, ya=(int)((y0<y1?y0:y1)-ex), yb=(int)((y0<y1?y1:y0)+ex)+1; if(xa<0) xa=0; if(ya<0) ya=0; if(xb>W) xb=W; if(yb>H) yb=H;
+    if(xa>=xb || ya>=yb) return;
+    // Conservative dirty rectangle: anything outside is guaranteed untouched.
+    if(xa<pc_sn.ix0) pc_sn.ix0=xa;
+    if(ya<pc_sn.iy0) pc_sn.iy0=ya;
+    if(xb>pc_sn.ix1) pc_sn.ix1=xb;
+    if(yb>pc_sn.iy1) pc_sn.iy1=yb;
     double dx=x1-x0, dy=y1-y0, l2=dx*dx+dy*dy;
     for(int Y=ya;Y<yb;Y++) for(int X=xa;X<xb;X++){ double px=X+0.5-x0, py=Y+0.5-y0, t= l2>1e-9 ? (px*dx+py*dy)/l2 : 0; if(t<0) t=0; if(t>1) t=1; double qx=px-t*dx, qy=py-t*dy, d=__builtin_sqrt(qx*qx+qy*qy);
         uint32_t *p=&pc_sn.ibuf[(size_t)Y*W+X]; if(gl>0 && d<hw+gl){ double g=1.0-(d-hw>0?d-hw:0)/gl; io_add(p,col,g*g*ga); } double c=hw-d+0.5; if(c>0) io_over(p,col,(c>1?1:c)*alpha); } }

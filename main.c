@@ -118,7 +118,7 @@ static s64 sadd(s64 a, s64 b){ if(b>0){ if(a>S64_MAX-b) return S64_MAX; } else i
 static s64 smul(s64 a, s64 b){ if(a<=0||b<=0) return 0; u64 ua=(u64)a, ub=(u64)b; u32 ah=(u32)(ua>>32), al=(u32)ua, bh=(u32)(ub>>32), bl=(u32)ub;
     if(ah && bh) return S64_MAX; u64 hi=(u64)ah*bl+(u64)al*bh; if(hi>>31) return S64_MAX;
     u64 lo=(u64)al*bl, r=(hi<<32)+lo; if(r<lo || r>(u64)S64_MAX) return S64_MAX; return (s64)r; }
-static s64 sdiv(s64 n, u32 d){ int neg = n<0; u64 un = neg ? (u64)(-(n+1))+1 : (u64)n; u32 hi=(u32)(un>>32), lo=(u32)un, qh=hi/d, r=hi%d, ql=0;
+static s64 sdiv(s64 n, u32 d){ if(!d) return 0; if(d==1) return n; int neg = n<0; u64 un = neg ? (u64)(-(n+1))+1 : (u64)n; u32 hi=(u32)(un>>32), lo=(u32)un, qh=hi/d, r=hi%d, ql=0;
     for(int i=31;i>=0;i--){ u32 top=r>>31; r=(r<<1)|((lo>>i)&1); ql<<=1; if(top||r>=d){ r-=d; ql|=1; } }
     u64 q=((u64)qh<<32)|ql; return neg ? -(s64)q : (s64)q; }
 static int clampi(s64 v){ return v>1000000000LL ? 1000000000 : v<-1000000000LL ? -1000000000 : (int)v; }
@@ -186,9 +186,18 @@ static void pix(volatile u16 *pg, int x, int y, int c){
     if(x&1) *p = (*p&0x00FF)|(c<<8); else *p = (*p&0xFF00)|c;
 }
 static void rect(volatile u16 *pg, int x, int y, int w, int h, int c){
+    // Clip once per rectangle, not once per pixel. Off-screen UI animations
+    // may pass negative coordinates; never form a pointer outside mode-4 VRAM.
+    if(w<=0 || h<=0 || x>=240 || y>=160 || x<=-w || y<=-h) return;
+    if(x<0){ w+=x; x=0; }
+    if(y<0){ h+=y; y=0; }
+    if(w>240-x) w=240-x;
+    if(h>160-y) h=160-y;
+    c=(u8)c;
+    u16 cc=(u16)((u16)c*0x0101u);
     for(int j=0;j<h;j++){ int i=0;
         if(x&1){ pix(pg,x,y+j,c); i=1; }
-        volatile u16 *p = pg + (((y+j)*240+x+i)>>1); u16 cc=c|(c<<8);
+        volatile u16 *p = pg + (((y+j)*240+x+i)>>1);
         for(; i+1<w; i+=2) *p++=cc;
         if(i<w) pix(pg,x+i,y+j,c); }
 }
@@ -408,6 +417,9 @@ static void ore_reset(void); static void ore_save(void); static void ore_load(vo
 #include "ore.inc"
 static void title_restore(volatile u16 *pg, int y0, int y1); static void twinkle(volatile u16 *pg, int t);
 static int beast_stage;
+static int hive_done;   // late-space story state, also needed by town gossip
+static int bolt_next_step(void);
+static void bolt_hive_hint(char *out, int cap);
 #include "ui.inc"
 #include "hangar.inc"
 static int launch_flag=0, zone_card=0, arrow_ship=0, base_card=0;
@@ -517,9 +529,21 @@ static void kill_mon(DObj *o){
     if(nm_of(o->kind)) xpv=xpv*nm_of(o->kind)->xpm/8;
     if(o->champ) xpv*=3;
     earn(boss ? 100+depth_no*10 : 6+dlv()*4+(o->champ?40:0));
-    if(!forge_on && q_type==Q_HUNT){ q_have++; if(q_have>=q_need && !q_done){ q_done=1; say("QUEST DONE! GO BACK TO YOUR SHIP"); } }
-    if(o->champ==2 && q_type==Q_CHAMP){ q_done=1; say("QUEST TARGET SLAIN!"); }
-    if(!forge_on && boss && q_type==Q_BOSS && !q_done && q_zone==zone && q_world==world_no){ q_done=1; say("BOSS QUEST DONE! GO TO YOUR SHIP"); }
+    // Monster contracts are for the world that posted them; ordinary kills
+    // elsewhere, special outposts and bonus labyrinth bosses do not count.
+    if(!forge_on && !base_mode && !q_done && quest_home() && q_type==Q_HUNT){
+        q_have++; if(q_have>=q_need){ q_done=1; say("QUEST DONE! GO BACK TO YOUR SHIP"); }
+    }
+    if(!forge_on && !base_mode && !q_done && quest_home() &&
+       o->champ==2 && q_type==Q_CHAMP && depth_no==q_floor){
+        q_done=1; say("QUEST TARGET SLAIN!");
+    }
+    // On higher difficulties multiple bosses share the last room. Only
+    // defeating the final remaining one completes the zone-boss contract.
+    if(!forge_on && !base_mode && boss && !mboss && nbo==0 && q_type==Q_BOSS &&
+       !q_done && quest_home() && depth_no==q_floor){
+        q_done=1; say("BOSS QUEST DONE! GO TO YOUR SHIP");
+    }
     sfx(9); debris(o->x,o->y,0x6000,boss?16:10,3,o->kvx,o->kvy); burst(o->x,o->y,0x6000,4,1);
     if(o->kind==K_SLIME && !o->sub){                                                  // a slime splits into two small ones
         for(int k=0;k<2 && ndo<NDO;k++){ DObj *b=&dob[ndo++]; memset(b,0,sizeof(DObj)); b->kind=K_SLIME; b->sub=1; b->alive=1; b->hp=b->maxhp=o->maxhp/3+1; b->x=o->x+((k?1:-1)<<14); b->y=o->y+(1<<14); if(solid(b->x,b->y)){ b->x=o->x; b->y=o->y; } b->kvx=(k?1:-1)*0x1400; b->kvy=0x0800; } }
@@ -616,13 +640,28 @@ static void bodies_tick(void){          // you against everything solid, every 6
             s32 vn=(s32)(((long long)pvx*nx+(long long)pvy*ny)>>16);
             if(vn<0){ pvx-=(s32)(((long long)nx*vn)>>16); pvy-=(s32)(((long long)ny*vn)>>16); } } }
 }
-static void mon_bodies(void){           // monsters, barrels and Buddy shove each other (15 times a second, near you)
+// All base body radii are constants below 65536 or NMon.rad (u16).
+// A champion expands the base radius by 5/4, hence 0x14000 strictly
+// exceeds every possible radius. Reject distant pairs before the kind
+// lookup, then use the same exact axis test as separate(). Pair ordering
+// and live positions stay unchanged even when earlier pairs push actors.
+#define BODY_R_LIMIT 0x14000
+static void mon_bodies(void){           // monsters, barrels and Buddy shove each other near you
     int pet_here = !pet_away_t && !pet_down_t;
-    for(int i=0;i<ndo;i++){ DObj *a=&dob[i]; if(!a->alive) continue; s32 ra=body_r(a); if(!ra) continue;
-        if(iabs(a->x-px_)>0x70000 || iabs(a->y-py_)>0x70000) continue; s32 nx,ny;
-        if(pet_here && a->kind!=K_CAGE) separate(&pet_x,&pet_y,0x2800,1,0x1400,&a->x,&a->y,ra,body_m(a),ra>>1,&nx,&ny);
-        for(int j=i+1;j<ndo;j++){ DObj *b=&dob[j]; if(!b->alive) continue; s32 rb=body_r(b); if(!rb) continue;
-            separate(&a->x,&a->y,ra,body_m(a),ra>>1,&b->x,&b->y,rb,body_m(b),rb>>1,&nx,&ny); } }
+    for(int i=0;i<ndo;i++){ DObj *a=&dob[i]; if(!a->alive) continue;
+        if(iabs(a->x-px_)>0x70000 || iabs(a->y-py_)>0x70000) continue;
+        s32 ra=body_r(a); if(!ra) continue; s32 nx,ny;
+        int am=0;
+        if(pet_here && a->kind!=K_CAGE){ am=body_m(a); separate(&pet_x,&pet_y,0x2800,1,0x1400,&a->x,&a->y,ra,am,ra>>1,&nx,&ny); }
+        for(int j=i+1;j<ndo;j++){ DObj *b=&dob[j]; if(!b->alive) continue;
+            s32 dx=a->x-b->x, dy=a->y-b->y, bound=ra+BODY_R_LIMIT;
+            if(dx>=bound||dx<=-bound||dy>=bound||dy<=-bound) continue;
+            s32 rb=body_r(b); if(!rb) continue; s32 rr=ra+rb;
+            if(dx>=rr||dx<=-rr||dy>=rr||dy<=-rr) continue;
+            if(!am) am=body_m(a);
+            separate(&a->x,&a->y,ra,am,ra>>1,&b->x,&b->y,rb,body_m(b),rb>>1,&nx,&ny);
+        }
+    }
 }
 static void knock_tick(void){           // things that were hit slide, slam into walls, and bowl into each other
     for(int i=0;i<ndo;i++){ DObj *o=&dob[i]; if(!o->alive || !(o->kvx||o->kvy)) continue;
@@ -758,7 +797,7 @@ static void fish_draw(volatile u16 *pg){
 #define TURN_RAMP  16          // 60ths of holding to reach TURN_MAX
 
 static int skip_draw=0, wtick=1, turn_held=0, dt_last=0, wacc=0, mv_now=0, near_cage_p=-1, atk_len=9;
-static DObj *named_p=0; static u32 dhud_sig=0; static int lock_ahead=0;
+static DObj *named_p=0; static u32 dhud_sig=0; static int lock_ahead=0, near_loot_full=0;
 // is there something to bite right in front of you? (same box the bite uses)
 static int foe_ahead(s32 dirx, s32 diry){
     const s32 rb_=xo_v(XO_BITERNG);
@@ -769,21 +808,28 @@ static int foe_ahead(s32 dirx, s32 diry){
         if(fwd>0 && fwd<rng_ && side<0xE000) return 1; }
     return 0;
 }
-static int mine_cell=-1, mine_n=0;                                             // the vein you are biting in a mine, and how many bites it has taken
 static void mine_bite(s32 dirx, s32 diry){
     for(int k=0;k<2;k++){ s32 r = k ? 0x10000 : 0xA000;
         int tx=(int)((px_+(s32)(((long long)dirx*r)>>16))>>16), ty=(int)((py_+(s32)(((long long)diry*r)>>16))>>16);
         if(tx<1||ty<1||tx>=MW-1||ty>=MW-1) return; int c=ty*MW+tx;
         if(dmap[c]!=D_WALL) continue;
         if((wmat[c]&15)!=M_CRYSTAL){ if(HIT(K_A)){ say("SOLID ROCK. LOOK FOR THE SHINY WALLS"); sfx(12); } return; }
-        int ore=-1; for(int t=0;t<4 && ore<0;t++) ore=ore_of((s32)(tx*977+t*131+depth_no*7919),(s32)(ty*613+t*53)); if(ore<0) ore=4;
+        // ore_id quantizes coordinates at 1/64 tile. Encode depth and cell
+        // separately in those units, so two floors need not share a grade.
+        s32 vx=(s32)((u32)depth_no*1024u), vy=(s32)((u32)c*4096u);
+        int ore=-1;
+        for(int t=0;t<4 && ore<0;t++){ vy=(s32)((u32)c*4096u+(u32)t*1024u); ore=ore_of(vx,vy); }
+        if(ore<0) ore=4;
         if(ore_tool_eff()<ore_need_tool(ore)){ char b[40]; scpy(b,ore_def[ore].name); scat(b," VEIN: NEEDS A "); scat(b,ore_tool_name[ore_need_tool(ore)]); say(b); sfx(4); return; }
         if(mine_cell!=c){ mine_cell=c; mine_n=0; }
-        sfx(12); if(++mine_n<ore_hits(ore)){ char b[40]; scpy(b,ore_def[ore].name); scat(b," VEIN: "); ncat(b,ore_hits(ore)-mine_n); scat(b," MORE"); say(b); burst((tx<<16)+0x8000,(ty<<16)+0x8000,0x4000,3,2); return; }
+        int hits=ore_hits(ore);
+        sfx(12); if(++mine_n<hits){ char b[40]; scpy(b,ore_def[ore].name); scat(b," VEIN: "); ncat(b,hits-mine_n); scat(b," MORE"); say(b); burst((tx<<16)+0x8000,(ty<<16)+0x8000,0x4000,3,2); return; }
+        int oq,mg,n=ore_vein_yield(vx,vy,(ore_tool_eff()>=2)+dlv()/10+(depth_no>90?30:depth_no/3),&oq,&mg);
+        int got=ore_harvest(ore,n,oq);
+        if(!got){ mine_n=hits-1; say("ORE BAG FULL. SELL OR SMELT SOME"); sfx(4); return; }
         dmap[c]=D_FLOOR; fmat[c]=FL_DIRT; rid[c]=255; fcode[c]=3; mine_cell=-1; mine_n=0; fm_dug(c);
-        int n=1+rndi(2)+(ore_tool_eff()>=2)+dlv()/10+depth_no/3; int oq=ore_quality((s32)(tx*977),(s32)(ty*613)); n=ore_qn(n,oq); int mg=ore_mega((s32)(tx*977+depth_no*131),(s32)(ty*613)); if(mg){ n=n*3+2; if(oq<2) oq=2; }
-        int got=ore_add_q(ore,n,oq); st_mined+=n; ml_add(ore,got); ach_check(); gain_xp(3+dlv()+ore_def[ore].tier*2);
-        char b[44]; scpy(b,mg?"MEGA! +":"+"); ncat(b,got); scat(b," "); scat(b,oq_name[oq]); scat(b,ore_def[ore].name); scat(b," ORE  BAG "); ncat(b,ore_n[ore]); say(b); sfx(7); build_light(); return; }
+        st_mined+=got; ml_add(ore,got); ach_check(); gain_xp(3+dlv()+ore_def[ore].tier*2);
+        char b[44]; txt_copy(b,sizeof b,mg?"MEGA! +":"+"); txt_number(b,sizeof b,got); txt_append(b,sizeof b," "); txt_append(b,sizeof b,oq_name[oq]); txt_append(b,sizeof b,ore_def[ore].name); txt_append(b,sizeof b," ORE"); say(b); sfx(7); build_light(); return; }
 }
 static void do_bite(s32 dirx, s32 diry){
     atk_len=(14-d_haste)*2/3; if(atk_len<4) atk_len=4; atk_len=atk_len*100/xo_v(XO_BITESPD); if(atk_len<2) atk_len=2; atk_t=atk_len;        // was 14 (min 6): a bite every 0.9 s was slow
@@ -810,12 +856,16 @@ static void do_bite(s32 dirx, s32 diry){
 typedef struct { s16 t; u8 every, tick, n; s32 dmg; } Summon;
 #define NSUM 3
 static Summon sums[NSUM];
-static int sp_near(s32 maxd, u32 used){ int best=-1; s32 bd=maxd;
-    for(int i=0;i<ndo;i++){ DObj *o=&dob[i]; if(!o->alive||!is_mon(o->kind)) continue; if(i<32 && ((used>>i)&1)) continue; s32 d=dist8(o->x-px_,o->y-py_); if(d<bd){ bd=d; best=i; } }
+#define SP_USED_BYTES ((NDO+7)/8)
+static int sp_near(s32 maxd, const u8 *used){ int best=-1; s32 bd=maxd;
+    for(int i=0;i<ndo;i++){ DObj *o=&dob[i]; if(!o->alive||!is_mon(o->kind)) continue;
+        if(used && (used[i>>3]&(1u<<(i&7)))) continue;
+        s32 d=dist8(o->x-px_,o->y-py_); if(d<bd){ bd=d; best=i; } }
     return best; }
+static void sp_mark(u8 *used,int i){ used[i>>3]|=(u8)(1u<<(i&7)); }
 static void sum_tick(void){
-    for(int k=0;k<NSUM;k++){ Summon *u=&sums[k]; if(u->t<=0) continue; u->t--; if(++u->tick<u->every) continue; u->tick=0; u32 used=0;
-        for(int j=0;j<u->n;j++){ int i=sp_near(0x60000,used); if(i<0) break; if(i<32) used|=1u<<i; DObj *o=&dob[i]; s32 ox=o->x, oy=o->y; hit_mon(o,u->dmg,0); burst(ox,oy,0x6000,5,1); } }
+    for(int k=0;k<NSUM;k++){ Summon *u=&sums[k]; if(u->t<=0) continue; u->t--; if(++u->tick<u->every) continue; u->tick=0; u8 used[SP_USED_BYTES]={0};
+        for(int j=0;j<u->n;j++){ int i=sp_near(0x60000,used); if(i<0) break; sp_mark(used,i); DObj *o=&dob[i]; s32 ox=o->x, oy=o->y; hit_mon(o,u->dmg,0); burst(ox,oy,0x6000,5,1); } }
 }
 static void sp_heal(s64 n){ hearts=sadd(hearts,n); if(hearts>maxh) hearts=maxh; burst(px_,py_,0x4000,10,1); sfx(6); }
 // ---- the bolt spells: homing, explosions, piercing and the falling meteor (see the projectile loop in dungeon_frame_)
@@ -837,7 +887,7 @@ static void proj_home(Proj *p, int self){                            // steer a 
         int seen=1; for(int s=1;s<6 && seen;s++) if(solid(p->x+dx/6*s,p->y+dy/6*s)) seen=0; if(!seen) continue; bd=d; bi=k; }
     if(bi>=0){ s32 dx=dob[bi].x-p->x, dy=dob[bi].y-p->y, spd=dist8(p->vx,p->vy), l=(dist8(dx,dy)>>8)+1, tvx=(dx>>8)*spd/l, tvy=(dy>>8)*spd/l; p->vx+=(tvx-p->vx)*p->aux/8; p->vy+=(tvy-p->vy)*p->aux/8; } }
 static int cast_spell(int s, s32 dirx, s32 diry, s32 plx, s32 ply){
-    const SpellDef *d=&spell_def[s]; int dmg=clampi(sadd(sadd(d->a,smul(st_mag,d->b)),level)); u32 used=0; (void)plx; (void)ply;
+    const SpellDef *d=&spell_def[s]; int dmg=clampi(sadd(sadd(d->a,smul(st_mag,d->b)),level)); u8 used[SP_USED_BYTES]={0}; (void)plx; (void)ply;
     switch(d->fx){
     case FX_BALL: { int n=d->c?d->c:1, mag=(int)(st_mag>300?300:st_mag);
         if(s==SPI_METEOR){ s32 tx=px_+dirx*4, ty=py_+diry*4; s32 bd=0x60000;                                                          // it lands on the nearest foe ahead, or four tiles in front of you
@@ -852,13 +902,13 @@ static int cast_spell(int s, s32 dirx, s32 diry, s32 plx, s32 ply){
         for(int k=0;k<n;k++){ int sp=2*k-(n-1);
             fire_projx(kind, px_+(dirx>>2)+((-diry*sp)>>3), py_+(diry>>2)+((dirx*sp)>>3), 0x7000, ((dirx*spd)>>5)+((-diry*sp)>>6), ((diry*spd)>>5)+((dirx*sp)>>6), dmg, life, aux, aux2); }
         burst(px_+(dirx>>2),py_+(diry>>2),0x7000,6,kind==2?2:0); sfx(3); return 1; }
-    case FX_ZAP: { int hit=0; for(int k=0;k<d->c;k++){ int i=sp_near(0x60000,used); if(i<0) break; if(i<32) used|=1u<<i; DObj *o=&dob[i]; s32 ox=o->x, oy=o->y;
+    case FX_ZAP: { int hit=0; for(int k=0;k<d->c;k++){ int i=sp_near(0x60000,used); if(i<0) break; sp_mark(used,i); DObj *o=&dob[i]; s32 ox=o->x, oy=o->y;
             hit_mon(o,dmg,0); burst(ox,oy,0x8000,8,2); if(!hit){ spark_t=6; s32 det=(s32)((((long long)plx*diry)-((long long)dirx*ply))>>16); s32 sx=ox-px_, sy=oy-py_;
                 s32 tY=det?(s32)((((long long)-ply*sx)+((long long)plx*sy))/det):0, tX=det?(s32)((((long long)diry*sx)-((long long)dirx*sy))/det):0;
                 if(tY>0x2000){ spark_c=60+(s32)(((long long)tX*60)/tY); spark_y=hz; } else { spark_c=60; spark_y=60; } } hit++; }
         if(!hit){ say("NOTHING TO ZAP"); return 0; } sfx(10); return 1; }
     case FX_DRAIN: { int i=sp_near(0x60000,0); if(i<0){ say("NOTHING TO DRAIN"); return 0; } DObj *o=&dob[i]; s32 ox=o->x, oy=o->y; hit_mon(o,dmg,0); burst(ox,oy,0x6000,8,1); sp_heal(dmg/2+1); return 1; }
-    case FX_STUN: { int hit=0; for(int k=0;k<d->c;k++){ int i=sp_near(0x50000,used); if(i<0) break; if(i<32) used|=1u<<i; DObj *o=&dob[i]; s32 ox=o->x, oy=o->y;
+    case FX_STUN: { int hit=0; for(int k=0;k<d->c;k++){ int i=sp_near(0x50000,used); if(i<0) break; sp_mark(used,i); DObj *o=&dob[i]; s32 ox=o->x, oy=o->y;
             hit_mon(o,dmg,0); burst(ox,oy,0x7000,6,2); if(o->alive){ o->stag=d->d; o->wind=0; } hit++; }
         if(!hit){ say("NOTHING TO FREEZE"); return 0; } sfx(10); return 1; }
     case FX_NOVA: case FX_POISON: { s32 rng=(s32)d->c<<16; int n=ndo, hit=0;
@@ -884,18 +934,19 @@ static int cast_spell(int s, s32 dirx, s32 diry, s32 plx, s32 ply){
 static void mine_hazard(void){                                                   // mines: toxic gas hurts on a timer (a shield keeps it out); the roof drops rocks (keep moving and they miss)
     if(fl_ev!=FE_GAS && fl_ev!=FE_CAVE){ mh_t=0; return; }
     mh_t++;
+    if(fl_ev==FE_GAS && mh_t==180){say("GAS BUILDING UP! SHIELD HELPS");sfx(14);}
     if(fl_ev==FE_CAVE && mh_t==330){ say("THE ROOF RUMBLES! KEEP MOVING"); sfx(12); rumble(RP_QUAKE); if(opt_shake) shake_t=20; }
     if(mh_t<(fl_ev==FE_GAS?240:420)) return;
     mh_t=0;
     int dmg=1+dlv()/6+depth_no/4;
     if(fl_ev==FE_GAS){ if(shield_t){ say("YOUR SHIELD KEEPS THE GAS OUT"); } else { say("TOXIC GAS!"); hurt(dmg); } }
-    else { if(HELD(K_UP|K_DOWN|K_LEFT|K_RIGHT)){ say("A ROCK CRASHES BEHIND YOU"); sfx(11); } else { say("CAVE-IN! A ROCK FALLS ON YOU"); hurt(dmg*2); } }
+    else { if(moved_real){ say("A ROCK CRASHES BEHIND YOU"); sfx(11); } else { say("CAVE-IN! A ROCK FALLS ON YOU"); hurt(dmg*2); } }
 }
 static int dungeon_frame_(void);
 static int dungeon_frame(void){ u32 t=TMR(); ov_d(); int r=dungeon_frame_(); prof[5]=TMR()-t; return r; }
 static int dungeon_frame_(void){   // returns 1 to go back up, 2 when you faint, 3 when you warp out
     int freeze = hitstop>0; if(freeze){ hitstop--; wtick=0; }      // a blink of stillness when a hit lands
-    if(wtick){ tick_timers(); hunger_tick(40); regen_tick(45); map_reveal(); mine_hazard(); }
+    if(wtick){ tick_timers(); hunger_tick(40); regen_tick(45); map_reveal(); }
     bag_input();
     if(!skip_draw){ int f=frames; if((f&127)==0) dungeon_palette(); int fl=(sin_tab[(f*29)&255]+sin_tab[(f*47+80)&255])>>12;
       for(int i=0;i<8;i++){ int k=i+(fl>2?1:fl<-2?-1:0); if(k<0)k=0; if(k>7)k=7; BG_PAL[R_FLAME+i]=bg_pal[R_FLAME+k]; }
@@ -947,7 +998,7 @@ static int dungeon_frame_(void){   // returns 1 to go back up, 2 when you faint,
     if(dodge_t){ dodge_t--; s32 ds=(0x1400*xo_v(XO_DODGED)/100)*dodge_dir; tvx=(s32)((-(long long)diry*ds)>>16); tvy=(s32)(((long long)dirx*ds)>>16); pvx=tvx; pvy=tvy; }
     if(wtick && combo_t && --combo_t==0) combo=0;
     if(!freeze){ player_move(tvx,tvy); bodies_tick(); knock_tick(); if(kick_t) kick_t--; if(bump_cd) bump_cd--; if(pknock_t) pknock_t--; }
-    if(wtick) mon_bodies();
+    if(wtick){ mine_hazard(); mon_bodies(); } // judge real movement on this tick, not a held turn/wall key
     mv_now = sp;
     if(wtick && atk_t) atk_t--;
     if(escape_flag){ escape_flag=0; return 3; }
@@ -999,7 +1050,7 @@ static int dungeon_frame_(void){   // returns 1 to go back up, 2 when you faint,
         if(b->cool) b->cool--; if(b->flash) b->flash--;
         if(tg>=0 && best<0xC000 && !b->cool){ hit_mon(&dob[tg], pet_dmg(), 0); b->cool=(s16)(20+(k&3)); b->flash=4; } }
     // ---- monsters, pickups, cages
-    s32 named_d=0x60000; if(wtick){ near_cage_p=-1; named_p=0; }
+    s32 named_d=0x60000; if(wtick){ near_cage_p=-1; named_p=0; near_loot_full=0; }
     if(wtick && alert_t>0) alert_t--;
     for(int i=0;wtick && i<ndo;i++){ DObj *o=&dob[i]; if(!o->alive) continue; if(o->flash) o->flash--;
         s32 dx=px_-o->x, dy=py_-o->y, d=dist8(dx,dy);
@@ -1073,9 +1124,9 @@ static int dungeon_frame_(void){   // returns 1 to go back up, 2 when you faint,
             // the boss calls her brood at half health, and gets angry
             if(boss && !o->ph && o->hp<o->maxhp/2){ o->ph=1; say("THE QUEEN CALLS HER BROOD!"); sfx(9);
                 for(int k=0;k<2 && ndo<NDO;k++){ DObj *b=&dob[ndo++]; memset(b,0,sizeof(DObj)); b->kind=K_SPIDER; b->alive=1; b->hp=b->maxhp=6+dlv()*4; b->x=o->x+((k?1:-1)<<16); b->y=o->y+(1<<15); if(solid(b->x,b->y)){ b->x=o->x; b->y=o->y; } } }
-        } else if(o->kind==K_CHEST){ if(d<0x9000){ o->alive=0; earn(10+rndi(20)+dlv()*8+depth_no*3); say("TREASURE!"); sfx(7);
-                Gear g=roll_drop(dlv()*3+depth_no+2,15); add_gear(g); hud_now(); } }
-        else if(o->kind==K_ITEM){ if(d<0x9000 && (bag_n<BAGMAX || o->it==IT_QUEST)){ Gear g={o->it,o->sub,o->rar,o->pre,o->suf,o->lvl}; if(add_gear(g)) o->alive=0; } }
+        } else if(o->kind==K_CHEST){ if(d<0x9000 && bag_n<BAGMAX){ o->alive=0; earn(10+rndi(20)+dlv()*8+depth_no*3); say("TREASURE!"); sfx(7);
+                Gear g=roll_drop(dlv()*3+depth_no+2,15); add_gear(g); hud_now(); } else if(d<0x9000)near_loot_full=1; }
+        else if(o->kind==K_ITEM){ if(d<0x9000 && (bag_n<BAGMAX || o->it==IT_QUEST)){ Gear g={o->it,o->sub,o->rar,o->pre,o->suf,o->lvl}; if(add_gear(g)) o->alive=0; else near_loot_full=1; } else if(d<0x9000)near_loot_full=1; }
         else if(o->kind==K_CAGE){ if(d<0xC000) near_cage_p=i; }
     }
     int near_cage=near_cage_p; DObj *named=named_p;
@@ -1191,18 +1242,19 @@ static int dungeon_frame_(void){   // returns 1 to go back up, 2 when you faint,
 #endif
     PPT(2);
     if(FILM){} else { hud3d(pg); fl_draw(pg);
-    if(named){ char b[32]; b[0]=0; if(named->kind==K_CORE) scpy(b,"OUTPOST CORE"); else if(named->kind==K_BOSS) scpy(b, endless?(hive_boss_floor()?"HIVE OVERLORD":"GUARDIAN"):"THE QUEEN"); else if(named->champ==2) scpy(b,"QUEST TARGET"); else { scpy(b,champ_pre[named->cname&7]); scat(b," "); scat(b,kind_name[named->kind]); }
+    if(named){ char b[32]; b[0]=0; if(named->kind==K_CORE) scpy(b,"OUTPOST CORE"); else if(named->kind==K_BOSS) scpy(b, endless?(hive_boss_floor()?"HIVE OVERLORD":"GUARDIAN"):"THE QUEEN"); else if(named->champ==2){ int cid=quest_champ_id(); scpy(b,cid>=0?quest_champ_names[cid]:"QUEST TARGET"); } else if(named->champ==FLOOR_ELITE_CHAMP){ scpy(b,"FLOOR ELITE "); scat(b,kind_name[named->kind]); } else { scpy(b,champ_pre[named->cname&7]); scat(b," "); scat(b,kind_name[named->kind]); }
         int w=textlen(b)*4; text(pg,120-w/2,36,b,C_RED,1); int hw2 = named->hp*40/(named->maxhp?named->maxhp:1); for(int c=40;c<80;c++){ int ix=(c-40)<hw2/2*1+0 ? C_RED : C_DRED; if(c-40<hw2) ix=C_RED; pg[43*120+c]=ix|(ix<<8); } }
 #ifdef TEST_MEM
     { char tb[56]; int al=0,sn=0, hc=(py_>>16)*MW+(px_>>16); for(int i=0;i<ndo;i++) if(dob[i].alive && is_mon(dob[i].kind)) al++; for(int i=0;i<MW*MW;i++) sn+=seen[i];
       scpy(tb,"B"); ncat(tb,depth_no); scat(tb," MON"); ncat(tb,al); scat(tb," SEEN"); ncat(tb,sn); scat(tb," ID"); ncat(tb,FMH->sigL&0xFFF); scat(tb,up2_cell>=0?" U2":" -"); scat(tb,skip_cell>=0?" SK":" -");
       scat(tb, hc==skip_cell?" ON SHORT-DN" : hc==up2_cell?" ON SHORT-UP" : dmap[hc]==D_DOWN?" ON DOWN" : dmap[hc]==D_UP?" ON UP" : " WALKING"); text(pg,2,70,tb,C_GOLD,1); }
 #endif
-    if(msg_timer){ text(pg,120-textlen(msg)*4,24,msg,C_WHITE,2); }
+    if(msg_timer){int len=textlen(msg),sc=len>28?1:2;text(pg,120-len*2*sc,24,msg,C_WHITE,sc);}
     else if(!opt_hints){}
     else if(lock_ahead) text(pg,120-14*4,24,"A: USE KEYCARD",C_GOLD,2);
     else if(near_cage>=0) text(pg,120-12*4,24,"A: OPEN CAGE",C_WHITE,2);
     else if((here==D_UP && stair_ok)||(here==D_DOWN && dn_ok)){ const char *m2 = here==D_UP? (((py_>>16)*MW+(px_>>16))==up2_cell ? "A: SHORTCUT UP!" : (!endless&&!forge_on&&!base_mode&&depth_no>=2)?"A: STAIRS" : "A: CLIMB UP") : (((py_>>16)*MW+(px_>>16))==skip_cell ? "A: SHORTCUT!" : "A: GO DEEPER"); text(pg,120-textlen(m2)*4,24,m2,C_WHITE,2); }
+    else if(near_loot_full&&bag_n>=BAGMAX)text(pg,62,24,"BAG FULL - MAKE ROOM",C_GOLD,1);
     else if(fish_state==1) text(pg,120-8*4,24,"WAITING...",C_CYAN,2);
     else if(fish_state==2) text(pg,120-6*4,24,"PRESS A!",(frames&2)?C_RED:C_WHITE,2);
     else if(fish_state==3) text(pg,120-8*4,24,"HOLD A TO REEL",C_CYAN,2);
