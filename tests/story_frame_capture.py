@@ -46,7 +46,7 @@ typedef uint16_t u16;
 enum {C_DGREY=35,C_WHITE=245,C_GREEN=104,C_GREY=108,C_GOLD=210,
       C_RED=177,C_CYAN=166,T_BOLT=19,K_A=1,K_START=2};
 enum { WIDTH=240, HEIGHT=160 };
-static u8 framebuffer[WIDTH*HEIGHT];
+static u8 framebuffer[WIDTH*HEIGHT], displayed[WIDTH*HEIGHT];
 static int bad_pixel, pressed;
 static struct { unsigned a0,a1,a2; } shadow_oam[128];
 #define VISPG ((volatile u16 *)framebuffer)
@@ -55,7 +55,7 @@ static int shd_begin(void){ return 0; }
 static void shd_end(int sh){ (void)sh; }
 static void wait_release(void){}
 static void read_keys(void){}
-static void vsync(void){}
+static void vsync(void){ memcpy(displayed,framebuffer,sizeof displayed); }
 static void oam_hide_all(void){ shadow_oam[0].a0=0; }
 static void oam_flush(void){}
 static void set_affine(int a,int b,int c,int d,int e){
@@ -90,7 +90,7 @@ static void stext(volatile u16 *pg,int x,int y,const char *s,int col){
 }
 static uint64_t picture_hash(void){
     uint64_t h=1469598103934665603ULL;
-    for(int i=0;i<WIDTH*HEIGHT;i++){h^=framebuffer[i];h*=1099511628211ULL;}
+    for(int i=0;i<WIDTH*HEIGHT;i++){h^=displayed[i];h*=1099511628211ULL;}
     return h;
 }
 """
@@ -102,17 +102,25 @@ int main(int argc,char **argv){
         memset(framebuffer,0,sizeof framebuffer);
         memset(shadow_oam,0,sizeof shadow_oam);
         bad_pixel=0; pressed=K_A;
-        int skipped=bolt_chapter_open(VISPG,k);
+        int beat=k==7 ? 10 : k;
+        int skipped=bolt_chapter_open(VISPG,beat);
         if(skipped!=0 || bad_pixel!=0){
             fprintf(stderr,"chapter %d: skip=%d out-of-screen=%d\n",k,skipped,bad_pixel);
             return 3;
         }
+        // The chapter prompt belongs to the slate, not the following dialogue.
+        int prompt_pixels=0;
+        for(int i=148*WIDTH;i<154*WIDTH;i++){
+            if(displayed[i]==C_GREY) prompt_pixels++;
+            if(framebuffer[i]==C_GREY) return 8;
+        }
+        if(!prompt_pixels) return 9;
         hashes[k]=picture_hash();
         char file[512]; snprintf(file,sizeof file,"%s/chapter_%d.ppm",argv[1],k);
         FILE *f=fopen(file,"wb"); if(!f) return 4;
         fprintf(f,"P6\n240 160\n255\n");
         for(int i=0;i<WIDTH*HEIGHT;i++){
-            unsigned v=framebuffer[i];
+            unsigned v=displayed[i];
             u8 rgb[3]={(u8)v,(u8)(v==35?52:v),(u8)(v==166?240:v)};
             if(fwrite(rgb,1,3,f)!=3){fclose(f);return 5;}
         }

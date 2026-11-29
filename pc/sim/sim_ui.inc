@@ -173,7 +173,7 @@ static SimColony *sim_colony(void);
 #define SIM_CO_ACT 8
 static void sim_colony_map(volatile u16 *pg);
 static void sim_ws_screen(volatile u16 *pg), sim_mine_screen(volatile u16 *pg);
-static int sim_take_mine(char *msg);
+static int sim_take_mine(char *msg, int cap);
 // patch 47: the COLONY list shows the rungs you opened and the one next goal, the actions that make sense now, and the settlers. Built when the screen opens.
 enum { SCC_ACT=100, SCC_SET=200, SCC_SHAPE=300 };
 static int sim_co_code[COLR_N+SIM_CO_ACT+COL_MAXSET+4], sim_co_n;
@@ -190,6 +190,14 @@ static void sim_co_build(void){
         sim_co_code[sim_co_n++]=SCC_ACT+k; }
     for(int s=0;s<co->nset && s<COL_MAXSET;s++) sim_co_code[sim_co_n++]=SCC_SET+s;
 }
+// The menu must advertise a mine rescue only when the *actual dungeon
+// priority* will select it. Raid scouts and famine nests come first.
+static int sim_co_mine_call(const SimColony *co){
+    u32 day=(u32)sim_day(&sim_w);
+    int call=col_call(co,day);
+    return day>=co->call_cool && call!=COLC_RAID && call!=COLC_FAMINE &&
+           mn_dungeon_need(sim_mine(),co)!=0;
+}
 static void sim_co_row(int i, char *b, int *c){
     SimColony *co=sim_colony(); int code=sim_co_code[i];
     if(code>=SCC_SHAPE){ scpy(b,"- ???"); *c=C_DGREY; return; }
@@ -203,7 +211,11 @@ static void sim_co_row(int i, char *b, int *c){
         else if(k==4){ scpy(b,"> BRING 10 FOOD FROM MY BAG"); }
         else if(k==5){ scpy(b,"> STAND GUARD 3 DAYS"); }
         else if(k==6){ Mine *mi=sim_mine(); scpy(b,"> WORKSHOPS  "); scat(b,"SMELTER "); ncat(b,mi->wl[MNW_SMELTER]); scat(b," SMITHY "); ncat(b,mi->wl[MNW_SMITHY]); scat(b," LOOM "); ncat(b,mi->wl[MNW_LOOM]); }
-        else { Mine *mi=sim_mine(); scpy(b,"> THE MINE  "); if(mi->warn) scat(b,"ROOF CREAKING! "); else if(mi->depth){ scat(b,"LEVEL "); ncat(b,mi->work); scat(b," OF "); ncat(b,mi->depth); } else scat(b,col_rung_how(COLR_MINE)); if(mi->warn) *c=C_RED; }
+        else { Mine *mi=sim_mine(); scpy(b,"> THE MINE  ");
+            if(sim_co_mine_call(co)){ scat(b,"DUNGEON RESCUE"); *c=C_RED; }
+            else if(mi->warn){ scat(b,"ROOF CREAKING!"); *c=C_RED; }
+            else if(mi->depth){ scat(b,"LEVEL "); ncat(b,mi->work); scat(b," OF "); ncat(b,mi->depth); }
+            else scat(b,col_rung_how(COLR_MINE)); }
         return; }
     int s=code-SCC_SET; char nm[16]; int j; col_settler(co,s,nm,&j); scpy(b,"  "); scat(b,nm); while(textlen(b)<14) scat(b," "); scat(b,col_job_name(j)); *c=C_WHITE;
 }
@@ -214,7 +226,14 @@ static void sim_co_foot(int i, char *b, int *c){
     else if(co->state==COLS_DEAD_WORLD){ scpy(b,"BURNT FOR GOOD. SETTLE ANOTHER PLANET"); *c=C_RED; }
     else if(co->state==COLS_RUINS){ scpy(b,"RUINS. A: SETTLE AGAIN"); *c=C_RED; }
     else if(co->raid_eta){ scpy(b,"RAID OF "); ncat(b,co->raid_size); scat(b," IN "); ncat(b,co->raid_eta); scat(b," DAYS. DEFENCE "); ncat(b,col_defence(co)); *c=C_RED; }
+    else if(sim_co_mine_call(co)){
+        scpy(b,"MINE HELP: CLEAR A DUNGEON ELITE"); *c=C_RED;
+    }
     else if(sim_mine()->warn){ mn_status_text(sim_mine(),b,56); *c=C_RED; }
+    else if(co->call_cool>(u32)sim_day(&sim_w)){
+        u32 left=co->call_cool-(u32)sim_day(&sim_w);
+        scpy(b,"DUNGEON HELP REST: "); ncat(b,left); scat(b,left==1?" DAY":" DAYS"); *c=C_CYAN;
+    }
     else { scpy(b,"SETTLERS "); ncat(b,co->nset); scat(b,"/"); ncat(b,col_cap(co->mask)); scat(b,"  BUILDINGS "); ncat(b,col_built_total(co)); scat(b,"/"); ncat(b,col_buildings(co->mask)); }
 }
 // Phase 5: A in the colony takes what it made: food for your hunger bar, goods and ore sold for gold, a nap at your bug home (HOUSES)
@@ -236,10 +255,14 @@ static int sim_co_act(int i){
         if(co->state==COLS_RUINS) ok=col_resettle(co,(u32)sim_day(&sim_w));
         if(ok){ sfx(2); if(!menu_msg[0]) scpy(menu_msg,"DONE"); } else { sfx(4); if(!menu_msg[0]) scpy(menu_msg,"NOT NOW"); }
         return 0; }
-    int got=col_collect(co,100-food,&g); char mm[44]; mm[0]=0; int mgot=sim_take_mine(mm);          // Phase 6: the workshops' bars, tools and cloth, and gems from the deep, go the same way
+    int got=col_collect(co,100-food,&g); char mm[44]; mm[0]=0; int mgot=sim_take_mine(mm,sizeof mm);          // Phase 6: the workshops' bars, tools and cloth, and gems from the deep, go the same way
     if(!got && !mgot){ scpy(menu_msg,"NOTHING TO TAKE YET. COME BACK LATER"); sfx(4); return 0; }
     if(g.food_pts) eat(g.food_pts); if(g.gold) gold=sadd(gold,(s64)g.gold); if(g.heal){ hearts=maxh; mp=maxmp; }
-    scpy(menu_msg,"TAKEN:"); if(g.food_pts){ scat(menu_msg," FOOD +"); ncat(menu_msg,g.food_pts); } if(g.gold){ scat(menu_msg," GOLD +"); ncat(menu_msg,g.gold); } if(g.heal) scat(menu_msg," A NAP"); scat(menu_msg,mm);
+    txt_copy(menu_msg,sizeof menu_msg,"TAKEN:");
+    if(g.food_pts){ txt_append(menu_msg,sizeof menu_msg," FOOD+"); txt_number(menu_msg,sizeof menu_msg,g.food_pts); }
+    if(g.gold){ txt_append(menu_msg,sizeof menu_msg," GOLD+"); txt_number(menu_msg,sizeof menu_msg,g.gold); }
+    if(g.heal) txt_append(menu_msg,sizeof menu_msg," A NAP");
+    txt_append(menu_msg,sizeof menu_msg,mm);
     sim_col_gifts++; sfx(6); return 0;
 }
 
@@ -312,11 +335,14 @@ static void sim_colony_map(volatile u16 *pg){
     in_menu--; wait_release();
 }
 // ---- Phase 6: WORKSHOPS and the MINE (mine.h). Every part is optional: the mine and the workshops run by themselves, and you only brace, dig and build by hand.
-static int sim_take_mine(char *msg){                          // bars, tools, cloth: gold; gems: ore for your bag (the game's ore_def by depth)
+static int sim_take_mine(char *msg, int cap){                // mine stock becomes gold; gems become visible ore or fair gold if the bag is full
     MnGift g; Mine *mi=sim_mine(); if(!mn_collect(mi,&g)) return 0;
     if(g.gold) gold=sadd(gold,(s64)g.gold);
-    if(g.ore_n>0) ore_add(g.ore_kind,g.ore_n);
-    scat(msg," MINE GOLD +"); ncat(msg,g.gold); if(g.ore_n>0){ scat(msg," GEMS +"); ncat(msg,g.ore_n); } return 1;
+    s64 credit=0; int ores=g.ore_n>0 ? sim_credit_ore(g.ore_kind,g.ore_n,&credit) : 0;
+    txt_copy(msg,cap," MINE +"); txt_number(msg,cap,(int)g.gold); txt_append(msg,cap,"G");
+    if(ores){ txt_append(msg,cap," ORE+"); txt_number(msg,cap,ores); }
+    if(credit){ txt_append(msg,cap," FULL+"); txt_number(msg,cap,(int)credit); txt_append(msg,cap,"G"); }
+    return 1;
 }
 static void sim_ws_row(int i, char *b, int *c){
     SimColony *co=sim_colony(); Mine *mi=sim_mine(); b[0]=0; *c=C_GREY;
@@ -338,7 +364,7 @@ static void sim_ws_foot(int i, char *b, int *c){
 static int sim_ws_act(int i){
     SimColony *co=sim_colony(); Mine *mi=sim_mine(); menu_msg[0]=0;
     if(i<MNW_N){ if(mn_build_ws(mi,co,i)){ sfx(2); scpy(menu_msg,"BUILT"); } else { sfx(4); scpy(menu_msg,"NOT NOW: WOOD, BARS OR A RUNG IS MISSING"); } }
-    else if(i==MNW_N){ char mm[44]; mm[0]=0; if(sim_take_mine(mm)){ scpy(menu_msg,"TAKEN:"); scat(menu_msg,mm); sfx(6); sim_col_gifts++; } else { scpy(menu_msg,"NOTHING TO TAKE YET"); sfx(4); } }
+    else if(i==MNW_N){ char mm[44]; mm[0]=0; if(sim_take_mine(mm,sizeof mm)){ txt_copy(menu_msg,sizeof menu_msg,"TAKEN:"); txt_append(menu_msg,sizeof menu_msg,mm); sfx(6); sim_col_gifts++; } else { scpy(menu_msg,"NOTHING TO TAKE YET"); sfx(4); } }
     return 0;
 }
 static void sim_ws_screen(volatile u16 *pg){
@@ -346,7 +372,7 @@ static void sim_ws_screen(volatile u16 *pg){
     if(!(co->mask&(1u<<COLR_SHOPS))){ char l1[44]; scpy(l1,"LOCKED: "); scat(l1,col_rung_how(COLR_SHOPS)); const char *ln[3]={l1,col_rung_goal(COLR_SHOPS),"THEN THE SMELTER AND LOOM ARE YOURS."}; card(pg,"WORKSHOPS",ln,3); return; }
     int sel=0; menu_msg[0]=0; in_menu++; sim_rows(pg,"WORKSHOPS",MNW_N+2,sim_ws_row,sim_ws_foot,"A: BUILD/TAKE  B: BACK",&sel,sim_ws_act); in_menu--; menu_msg[0]=0; sim_dump_all(); sim_save();
 }
-#define SIM_MN_ACT 7
+#define SIM_MN_ACT 10
 static void sim_mine_row(int i, char *b, int *c){
     SimColony *co=sim_colony(); Mine *mi=sim_mine(); b[0]=0; *c=C_GOLD;
     if(i<SIM_MN_ACT){ switch(i){
@@ -356,7 +382,11 @@ static void sim_mine_row(int i, char *b, int *c){
         case 3: scpy(b,"> CLEAR THE RUBBLE"); break;
         case 4: scpy(b,"> WORK LEVEL: "); scat(b,mi->pin?"MINE":"THE COLONY PICKS"); break;
         case 5: scpy(b,"> SCENARIO: "); scat(b,mn_scn_name(mi->scn)); if(mi->scn && (mi->scn_done>>mi->scn&1)) scat(b," (DONE)"); break;
-        default: scpy(b,"> SANDBOX: "); scat(b,mi->safe?"ON, NO CAVE-INS":"OFF"); }
+        case 6: scpy(b,"> SANDBOX: "); scat(b,mi->safe?"ON, NO CAVE-INS":"OFF"); break;
+        case 7: scpy(b,"> SURVEY THE WORK LEVEL"); if(mi->work>=1 && mi->work<=MN_ZMAX && (mi->surveyed & (1u<<mi->work))) scat(b," (MAPPED)"); break;
+        case 8: scpy(b,"> RESCUE CAVED-IN MINERS"); break;
+        default: if(mi->ex_cooldown>mi->last_day){ scpy(b,"> SALVAGE REST: "); ncat(b,mi->ex_cooldown-mi->last_day); scat(b," DAYS"); } else scpy(b,"> DEEP SALVAGE (LEVEL 5+)"); }
+        if(i>=7 && mi->ex_kind) *c=C_DGREY;
         return; }
     int z=i-SIM_MN_ACT+1; mn_level_text(mi,co,z,sim_f.difficulty,b,56); *c = mi->zst[z]==MNZ_OPEN ? C_WHITE : mi->zst[z]==MNZ_CAVED ? C_RED : C_DGREY; if(z==mi->work && mi->warn) *c=C_RED;
 }
@@ -366,6 +396,9 @@ static void sim_mine_foot(int i, char *b, int *c){
     else if(menu_msg[0]){ scpy(b,menu_msg); *c=C_GREEN; }
     else if(-1-i==5){ scpy(b,mn_scn_about(mi->scn)); if(mi->scn){ scat(b,"  PAYS "); ncat(b,mn_scn_pay(co,mi->scn)); scat(b,"G"); } *c=C_GOLD; }
     else if(-1-i==6){ scpy(b,mi->safe?"NO CAVE-INS, AND NO SCENARIO PAY":"CAVE-INS ARE ON. THE RISK IS THE GAME"); *c=C_GOLD; }
+    else if(-1-i==7){ scpy(b,"2 DAYS 1 TOOL + 8 FOOD. HAVE "); ncat(b,mi->tools); scat(b,"T "); ncat(b,co->food); scat(b,"F"); *c=C_CYAN; }
+    else if(-1-i==8){ scpy(b,"2 DAYS 1 TOOL + 10 FOOD. HAVE "); ncat(b,mi->tools); scat(b,"T "); ncat(b,co->food); scat(b,"F"); *c=C_CYAN; }
+    else if(-1-i==9){ scpy(b,"3 DAYS 2 BARS + 12 FOOD. HAVE "); ncat(b,mi->bars); scat(b,"B "); ncat(b,co->food); scat(b,"F"); *c=C_CYAN; }
     else { scpy(b,"WOOD "); ncat(b,co->wood); scat(b,"  ORE "); ncat(b,co->ore); scat(b,"  BARS "); ncat(b,mi->bars); scat(b,"  TOOLS "); ncat(b,mi->tools); scat(b,"  GEMS "); ncat(b,mi->gems); }
 }
 static int sim_mine_act(int i){
@@ -378,8 +411,12 @@ static int sim_mine_act(int i){
     case 4: ok=mn_set_work(mi,0); break;
     case 5: mn_scn_next(mi); ok=1; break;
     case 6: mn_set_safe(mi,!mi->safe); ok=1; break;
+    case 7: ok=mn_ex_start(mi,co,MNEX_SURVEY); break;
+    case 8: ok=mn_ex_start(mi,co,MNEX_RESCUE); break;
+    case 9: ok=mn_ex_start(mi,co,MNEX_SALVAGE); break;
     default: ok=mn_set_work(mi,i-SIM_MN_ACT+1); }
-    if(ok){ sfx(2); scpy(menu_msg,"DONE"); } else { sfx(4); scpy(menu_msg,"NOT NOW"); }
+    if(ok){ sfx(2); scpy(menu_msg,i>=7 && i<=9?"CREW DISPATCHED. SEE TIMER ABOVE":"DONE"); }
+    else { sfx(4); scpy(menu_msg,i>=7 && i<=9?"CHECK CREW, FOOD, TOOLS AND LEVEL":"NOT NOW"); }
     return 0;
 }
 static void sim_mine_screen(volatile u16 *pg){
@@ -387,7 +424,7 @@ static void sim_mine_screen(volatile u16 *pg){
     if(!(co->mask&(1u<<COLR_MINE))){ char l1[44]; scpy(l1,"LOCKED: "); scat(l1,col_rung_how(COLR_MINE)); const char *ln[3]={l1,col_rung_goal(COLR_MINE),"THEN BUILD A MINE ON THE COLONY MAP."}; card(pg,"THE MINE",ln,3); return; }
     if(!mi->depth && co->bld[COLB_MINE]<1){ const char *ln[3]={"NO SHAFT YET.","BUILD A MINE ON THE COLONY MAP,","THEN MINERS DIG DOWN LEVEL BY LEVEL."}; card(pg,"THE MINE",ln,3); return; }
     int sel=0; menu_msg[0]=0; in_menu++;
-    { char t[32]; scpy(t,"THE MINE  LEVELS "); ncat(t,mi->depth); scat(t,"/"); ncat(t,mn_zcap(co->mask)); sim_rows(pg,t,SIM_MN_ACT+(mi->depth<MN_ZMAX?mi->depth+1:MN_ZMAX),sim_mine_row,sim_mine_foot,"A: DO  B: BACK",&sel,sim_mine_act); }
+    { char t[32]; scpy(t,"THE MINE  LEVELS "); ncat(t,mi->depth); scat(t,"/"); ncat(t,mn_zcap(co->mask)); sim_rows(pg,t,SIM_MN_ACT+(mi->depth<MN_ZMAX?mi->depth+1:MN_ZMAX),sim_mine_row,sim_mine_foot,"A: DO  L/R: SCROLL  B: BACK",&sel,sim_mine_act); }
     in_menu--; menu_msg[0]=0; sim_dump_all(); sim_save();
 }
 static void sim_colony_screen(volatile u16 *pg){
@@ -465,7 +502,7 @@ static void sim_ship_colony(volatile u16 *pg){
 }
 static void sim_ship_tabs(void){                              // the ship's GO tab: COLONY is listed once you found it (the MISSIONS row stays)
     int col = sim_is_on() && sim_f_ok && sim_ls_on(UF_COLONY);
-    shop_tab_n[0]=col?5:4; shop_tab_id[0][3]=col?17:18; shop_tab_id[0][4]=18;
+    shop_tab_n[0]=col?5:4; shop_tab_id[0][3]=col?18:19; shop_tab_id[0][4]=19;
 }
 
 // ---------------------------------------------------------------- patch 42: TOWN HALL and ARMADA (standing.h)

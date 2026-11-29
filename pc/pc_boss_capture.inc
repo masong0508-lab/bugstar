@@ -1,9 +1,9 @@
 // PC test-only real dungeon/warden capture. The PC build includes this
 // function in its generated game code. Android shares those generated
-// sources, but DPC_ANDROID compiles the hook to a no-op. GBA is untouched.
+// sources, but PC_ANDROID compiles the hook to a no-op. GBA is untouched.
 // BUGSTAR_BOSS_CAPTURE="zone:phase", 0..5 and 0/1. The normal game is
 // unchanged when this variable is absent.
-#ifdef DPC_ANDROID
+#ifdef PC_ANDROID
 static void pc_boss_capture_setup(void){}
 #else
 static void pc_boss_capture_setup(void){
@@ -67,4 +67,4 @@ static void pc_boss_capture_setup(void){
         (int)(b->x>>16),(int)(b->y>>16));
 }
 
-#endif // DPC_ANDROID
+#endif // PC_ANDROID

@@ -1,4 +1,5 @@
 # Real GBA-style boss gameplay screenshots. No synthetic sprite drawings.
 # PC headless harness saves the composited 240x160 frame.
-shot 240
+# The first shot shows the full silhouette before the warden approaches.
+shot 60
 shot 302

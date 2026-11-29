@@ -34,7 +34,9 @@ struct_end = source.index("} SaveB;", struct_start) + len("} SaveB;")
 record = source[struct_start:struct_end]
 
 logic = "\n".join(extract(sig) for sig in (
-    "static int beast_finale_ready(int cores, int released)",
+    "static int beast_finale_ready(void)",
+    "static u16 beast_stage_pack(void)",
+    "static void beast_stage_unpack(u16 saved)",
     "static void beast_defaults(void)",
     "static void beast_load(void)",
     "static void beast_save(void)",
@@ -42,11 +44,11 @@ logic = "\n".join(extract(sig) for sig in (
 
 # Check actual event wiring: ending can play after previous kills, but only
 # with all eight cores, and is explicitly marked as complete before saving.
-assert "if(beast_finale_ready(data_cores,dawn_free))" in source
-assert "bolt_story(VISPG,10); dawn_free=1;" in source
-assert "else if(!beast_kills && data_cores<8)" in source
+assert "if(beast_finale_ready())" in source
+assert "bolt_story(VISPG,10);" in source and "dawn_free=1;" in source
+assert "else if(!beast_kills)" in source
 assert "static int dawn_free;" in main
-assert 'if(dawn_free){ t[n++]=' in ui
+assert "THE DAWN CAN FLY AGAIN." in ui
 assert "if(!beast_kills){ if(data_cores>=8)" not in source
 
 preamble = r"""
@@ -59,7 +61,7 @@ typedef uint32_t u32;
 typedef uint64_t u64;
 #define SB_OFF 0xA00
 #define CHECK(e) do { if(!(e)){ fprintf(stderr,"beast story save failed at %d: %s\n",__LINE__,#e); return 1; } } while(0)
-static int hive_done,tech_lv,beast_kills,beast_stage,dawn_free,ant_king,cleared_mask,cur_slot;
+static int hive_done,tech_lv,beast_kills,beast_stage,dawn_free,data_cores,ant_king,cleared_mask,cur_slot;
 static u64 b3_hp,b3_max;
 static u8 save_data[64];
 static u32 slot_base(int slot){ (void)slot; return 0; }
@@ -94,8 +96,8 @@ int main(void){
     beast_load();
     CHECK(beast_stage==3 && beast_kills==2 && dawn_free==0);
     CHECK(tech_lv==4 && hive_done==5);
-    CHECK(!beast_finale_ready(7,dawn_free));
-    CHECK(beast_finale_ready(8,dawn_free)); // Old early wins do NOT softlock Dawn
+    data_cores=7; CHECK(!beast_finale_ready());
+    data_cores=8; CHECK(beast_finale_ready()); // Old early wins do NOT softlock Dawn
 
     // Winning with all cores marks the cinematic once, then save to the
     // exact same SRAM bytes as before, and reload after an app restart.
@@ -103,14 +105,22 @@ int main(void){
     beast_save();
     SaveB stored;
     memcpy(&stored,save_data,sizeof stored);
-    CHECK((stored.stage&0x8000u)!=0);
-    CHECK((stored.stage&0x7fffu)==3);
+    CHECK(stored.stage==0x103u);
     CHECK(stored.kills==2 && stored.hives==5 && stored.tech==4);
     CHECK(stored.sum==rec_sum(&stored));
     dawn_free=0; beast_kills=0; beast_stage=0;
     beast_load();
     CHECK(dawn_free==1 && beast_stage==3 && beast_kills==2);
-    CHECK(!beast_finale_ready(8,dawn_free)); // Does not replay every victory
+    CHECK(!beast_finale_ready()); // Does not replay every victory
+
+    // The PR preview used bit 15. Load its real on-disk layout, then
+    // re-save with the main release's canonical bit 8.
+    stored.stage=0x8003u; stored.sum=rec_sum(&stored);
+    memcpy(save_data,&stored,sizeof stored); dawn_free=0; beast_stage=0;
+    beast_load();
+    CHECK(dawn_free && beast_stage==3 && !beast_finale_ready());
+    beast_save(); memcpy(&stored,save_data,sizeof stored);
+    CHECK(stored.stage==0x103u && stored.sum==rec_sum(&stored));
 
     // Earlier stages must still survive stage-bit encoding unmodified.
     for(int stage=0;stage<4;stage++){

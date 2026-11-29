@@ -14,7 +14,7 @@ shots={}
 hashes=set()
 for zone in range(6):
     for phase in range(2):
-        for frame in (240,302):
+        for frame in (60,302):
             path=root/f"{zone}_{phase}_{frame:06d}.ppm"
             with Image.open(path) as im:
                 assert im.size == (240,160), f"{path}: not GBA native resolution"
@@ -27,7 +27,7 @@ for zone in range(6):
             )
             shots[zone,phase,frame]=rgb
             hashes.add(hashlib.sha256(rgb.tobytes()).hexdigest())
-        left=shots[zone,phase,240]
+        left=shots[zone,phase,60]
         right=shots[zone,phase,302]
         assert ImageChops.difference(left,right).getbbox(), (
             f"zone {zone} phase {phase} gameplay never visually updated"
@@ -40,15 +40,15 @@ assert len(hashes)>=12, "six arenas and both boss phases did not produce indepen
 sheet=Image.new("RGB",(240*6,160*2))
 for zone in range(6):
     for phase in range(2):
-        sheet.paste(shots[zone,phase,302],(zone*240,phase*160))
+        sheet.paste(shots[zone,phase,60],(zone*240,phase*160))
 sheet.save(root/"boss_six_contact_sheet.png")
 for (zone,phase,frame),im in shots.items():
     im.save(root/f"{zone}_{phase}_{frame:06d}.png")
 (root/"README.txt").write_text(
     "These are real PC-headless frames of the game's GBA-mode dungeon renderer,\n"
-    "captured in the six real warden arenas. 240x160, one normal and one\n"
-    "half-health encounter per row. Boss locations are moved only for camera\n"
-    "visibility in this opt-in PC test; combat and scenery still run through\n"
-    "the actual engine. Not hardware/emulator footage; manual review required.\n"
+    "captured in the six real warden arenas at 240x160. Each column shows one\n"
+    "warden at normal health above and below half health beneath. The capture\n"
+    "positions the player camera in the generated arena. Combat and scenery\n"
+    "run through the actual game engine.\n"
 )
-print("boss capture: 6 warden arenas, 2 combat phases, 24 distinct screenshots checked")
+print("boss capture: 6 warden arenas, 2 combat phases, 24 gameplay screenshots checked")

@@ -123,9 +123,9 @@ require(scenes, "THE RUNAWAY ANT WALKS HOME WITHOUT FEAR.",
         "the liberated ant companion needs narrative closure")
 require(ui, "have_bug[BUG_PILL] && gold<30",
         "the Pill Bug must be acknowledged through a relevant low-gold conversation")
-require(ui, "else if(ant_king && data_cores>=8)",
+require(ui, "switch(bolt_next_step())",
         "recovered memories must guide the player even before the first beast encounter")
-require(ui, "OPEN THE MAP. FOLLOW THE BEAST'S SIGNAL.",
+require(ui, "LAUNCH INTO SPACE. WATCH FOR THE BEAST.",
         "the objective after recovery must be clear")
 require(ui, "HE KNOWS WHERE THE CAPTIVES WERE TAKEN.",
         "Bolt must not promise every friend is in the King's chamber")
@@ -262,15 +262,15 @@ for name in ("PILL BUG:", "LADYBUG:", "FIREFLY:", "BEE:", "CRICKET:", "RUNAWAY A
 require(game, "say(have_bug[t]==1?first_rescue[t]:b)", "first-rescue words not shown in gameplay")
 require(game, "q_type==Q_RESCUE && !q_done", "narrative must not break rescue quest progress")
 
-require(space, "if(beast_finale_ready(data_cores,dawn_free))",
+require(space, "if(beast_finale_ready())",
         "true ending must depend on recovered cores and completion, not previous kills")
-require(space, "bolt_story(VISPG,10); dawn_free=1;",
+require(space, "bolt_story(VISPG,10);\n            dawn_free=1;",
         "true ending must play and record completion")
-require(space, "b.stage=(u16)(beast_stage|(dawn_free?0x8000u:0))",
+require(space, "b.stage=beast_stage_pack()",
         "true ending must persist through legacy-compatible save layout")
-require(space, "dawn_free=(b.stage&0x8000u)!=0",
+require(space, "beast_stage_unpack(b.stage)",
         "old and new save records must decode story completion")
-require(ui, 'if(dawn_free){ t[n++]=', "post-finale Bolt must not demand another boss victory")
+require(ui, 'THE DAWN CAN FLY AGAIN.',  "post-finale Bolt must not demand another boss victory")
 require(space, 'story_card("VICTORY",t,4)', "partial-victory ending must remain distinct")
 require(space, "RECOVER ALL 8 OF BOLT'S MEMORIES.",
         "partial victory must explain how to unlock the real ending")
@@ -286,7 +286,7 @@ require(space, 'text(pg,78,124,"A/START: CONTINUE",55,1)',
 require(space, 'while(!HIT(K_A)&&!HIT(K_START))',
         "Technobeast story cards need START support as well as A")
 
-for phrase in ("FIVE TECH HIVES", "WARP OUT WHEN NEEDED", "HOLD B TO THRUST",
+for phrase in ("FIVE HIVES FEED IT", "SELECT TO WARP OUT", "HOLD B TO THRUST",
                "HOLD L TOO FOR EXTRA BURN"):
     require(space, phrase, "boss encounter lacks real gameplay guidance: " + phrase)
 
@@ -315,12 +315,9 @@ assert "SOMEONE IN SPACE IS SINGING US HOME." in rumors[12:], (
 )
 for phrase in ("dawn_free?4:data_cores>=8?3:ant_king?2:bugs_freed>0?1:0",
                "wd.mood!=MOOD_LOVE && wd.mood!=MOOD_HATE",
-               "ln[0]=story_rumor[stage][(li/5)%3]",
-               "(u32)(rumor_seed%NTALK)"):
-    if phrase == "(u32)(rumor_seed%NTALK)":
-        continue
+               "ln[0]=story_rumor[stage][(li/5)%3]"):
     require(town, phrase, "missing story-aware local dialogue: " + phrase)
-require(town, "int li=(int)(rumor_seed%NTALK)", "town dialogue index must use unsigned modulo")
+require(town, "int li=local_line_index(o)", "town dialogue must use the shared safe index")
 require(town, "wd.mood==MOOD_LOVE ? love_ln[li%12]", "love-mood speech overridden by rumor")
 require(town, "wd.mood==MOOD_HATE ? hate_ln[li%12]", "hate-mood speech overridden by rumor")
 

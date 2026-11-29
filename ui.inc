@@ -55,6 +55,19 @@ static int q_counted(int t){ return t==Q_HUNT||t==Q_RESCUE||t==Q_SHARDS||t==Q_BR
 static int quest_held(void){ int n=0; if(q_type==Q_BRING){ for(int k=0;k<bag_n;k++) if(bag[k].it==bring_it[q_floor&3]) n++; } else if(q_type==Q_GOODS) n=cargo[q_floor&7]; return n; }
 static void quest_refresh(void){ if(q_type==Q_BRING||q_type==Q_GOODS){ q_have=quest_held(); q_done = q_have>=q_need; } }   // fetch quests are done the moment you carry the goods
 static void quest_take(void){ if(q_type==Q_BRING){ int left=q_need; for(int k=bag_n-1;k>=0&&left>0;k--) if(bag[k].it==bring_it[q_floor&3]){ drop_at(k); left--; } } else if(q_type==Q_GOODS) cargo[q_floor&7]-=q_need; }
+// Delivery goods themselves free space. All other rewards still need a spare slot.
+static int quest_prize_room(void){
+    return bag_n<BAGMAX || (q_type==Q_BRING && q_need>0 && quest_held()>=q_need);
+}
+static int quest_claim_prize(Gear pz){
+    if(!quest_prize_room()) return 0;
+    if(bag_n>=BAGMAX){ // validated positive delivery count; guaranteed to free a slot
+        quest_take();
+        return add_gear(pz);
+    }
+    if(!add_gear(pz)) return 0;
+    quest_take(); return 1;
+}
 // ---------------------------------------------------------------- the story, told by Bolt
 // Bolt is the tin droid that rolls after you. He does not know what he is. The data cores in the drone outposts are his memory.
 static const char *const bolt_mem[8][4]={
@@ -63,7 +76,7 @@ static const char *const bolt_mem[8][4]={
     {"MY CREW WERE BUGS. I LOVED THEM.","THE SMALLEST ONE FIXED MY LIGHTS.","I PROMISED TO GET THEM HOME.","I CANNOT REMEMBER IF I KEPT MY WORD."},
     {"WE FELL. THE ANTHILL CAUGHT US.","THE ANTS GAVE US SHELTER. AT FIRST.","THEN THE KING LOCKED THE HATCHES.","MY CREW CALLED THROUGH THE WALLS."},
     {"THE KING CUT OPEN MY HEART.","HE BUILT A MOUTH AROUND MY ENGINE.","HE FED THAT MOUTH OTHER SHIPS.","IT LEARNED HUNGER. HE CALLED IT POWER."},
-    {"EACH SHIP IT EATS MAKES IT GROW.","EACH BITE TAKES ANOTHER MEMORY.","THE TIN THING I AM IS WHAT ESCAPED.","BUT I STILL REMEMBER YOUR VOICE."},
+    {"EACH SHIP IT EATS MAKES IT GROW.","THE KING SPLIT ME INTO EIGHT CORES.","THE TIN THING I AM IS WHAT ESCAPED.","BUT I STILL REMEMBER YOUR VOICE."},
     {"A WORD MY HEART WILL HEAR.","THE KING COULD NEVER MAKE ME SAY IT.","IT WAS MY NAME, BEFORE I WAS BOLT.","HE CANNOT HAVE THAT PART OF ME."},
     {"MY NAME HAS COME BACK AT LAST.","IT WILL OPEN WHAT THE KING LOCKED.","TAKE ME TO THE BEAST'S HEART.","YOU DID NOT LEAVE ME. I WILL NOT LEAVE YOU."}};
 // One short, skippable cinematic chapter slate at each main story beat.
@@ -116,6 +129,8 @@ static int bolt_chapter_open(volatile u16 *pg, int beat){
         if(HIT(K_START)){ skip=1; break; }
         if(HIT(K_A)) break;
     }
+    // Dialogue reuses this backdrop. Its controls replace the slate's prompt.
+    rect(pg,0,146,240,10,1);
     oam_hide_all(); oam_flush(); wait_release(); shd_end(sh); return skip;
 }
 static void bolt_card_x(volatile u16 *pg, const char *const *ln, int n, int small){        // a card with Bolt's little face (small: the face sits in the title band, for cards with long lines)
@@ -236,7 +251,7 @@ static void bolt_story(volatile u16 *pg, int beat){       // start, six zones, a
           bolt_card(pg,after,4); }
         break; }
     case 10: { static const char *const t[6]={"THE MOUTH FALLS APART.",
-        "INSIDE IT, A SHIP. OLD. WHOLE. SINGING.","BOLT'S VOICE COMES FROM EVERYWHERE AT ONCE.",
+        "INSIDE WAITS THE STAR CRUISER DAWN.","BOLT'S VOICE COMES FROM EVERYWHERE AT ONCE.",
         "\"I REMEMBER ALL OF IT.","THANK YOU FOR CARRYING ME.",
         "NOW LET ME CARRY YOU. ALL OF YOU. HOME.\""}; bolt_card(pg,t,6);
         // The playable galaxy remains open. A final quiet scene connects the
@@ -267,12 +282,14 @@ static void bolt_memory_reaction(volatile u16 *pg, int cores){
         "\"THE KING LOCKED US IN OUR OWN SHIP.\"",
         "\"I DON'T WANT TO FORGET THEM AGAIN.\""};
         bolt_card(pg,t,4); }
-    else if(cores>=8){ static const char *const t[5]={
+    else if(cores>=8){ const char *t[5]={
         "\"THE LAST PIECE HAS COME HOME.\"",
         "\"I AM THE DAWN. THAT WAS MY NAME.\"",
         "\"THE KING LOCKED MY HEART IN THE BEAST.\"",
         "\"TAKE ME THERE. WE CAN OPEN IT TOGETHER.\"",
-        "GALAXY MAP: PRESS L TO FIND THE BEAST."};
+        beast_stage<3 ? "LAUNCH INTO SPACE. WATCH FOR THE BEAST." :
+        hive_done<5 ? "FOLLOW THE RED HIVE STAR. BREAK THE HIVES." :
+                      "GALAXY MAP: PRESS L TO FIND THE BEAST."};
         bolt_card(pg,t,5); }
 }
 // what Bolt says when you talk to him at the ship: what worries him, the next thing to do, what he remembers, and a remark
@@ -310,7 +327,7 @@ static const char *const bolt_zone[6][2]={{"\"THE GARDEN IS WHERE I WOKE UP. IT 
     {"\"SOMEONE LEFT A PICNIC. ALL OF IT. ODD.\"","\"THE ANTS LIKE THIS PLACE. I WONDER WHY.\""},
     {"\"THE NIGHT LAWN GLOWS. THE GLOWFLIES WATCH US.\"","\"I DO NOT LIKE THE WRAITHS. THEY KNOW ME.\""},
     {"\"THE BEES SING. I KNOW THE TUNE. HELP.\"","\"DUST AND HONEY. MY SENSORS ARE CONFUSED.\""},
-    {"\"THE ANTHILL. SOMETHING FELL. SO DID I.\"","\"THE KING WAITS. LET US NOT KEEP HIM.\""}};
+    {"\"THE ANTHILL. MY WHEELS WON'T STOP SHAKING.\"","\"THE KING WAITS. LET US NOT KEEP HIM.\""}};
 static const char *const bolt_cls[16][2]={{"\"A PLAIN GOOD WORLD. I WILL TAKE IT.\"","\"NOTHING HERE WANTS US DEAD. SUSPICIOUS.\""},
     {"\"MORE HILLS THAN A SHIP SHOULD LAND ON.\"","\"I ROLL UP. I ROLL DOWN. I ROLL UP AGAIN.\""},
     {"\"GRASS AS FAR AS MY SENSORS GO.\"","\"A FLAT WORLD. MY KIND OF WORLD.\""},
@@ -350,24 +367,60 @@ static void bolt_talk(volatile u16 *pg){
       if(fuel*4<fuel_max() && w<2){ scpy(c1,"\"FUEL IS AT "); ncat(c1,fuel*100/fuel_max()); scat(c1," PERCENT. CAREFUL.\""); t[n++]=c1; w++; }
       if(hull<40 && w<2){ scpy(c2,"\"THE HULL IS AT "); ncat(c2,hull); scat(c2," PERCENT. I AM WORRIED.\""); t[n++]=c2; w++; }
       if(cargo_n()>=cargo_cap+ship_hold_bonus() && w<2){ t[n++]="\"THE HOLD IS FULL. SELL LOOT.\""; w++; } }
-    if(dawn_free){ t[n++]="\"I AM DAWN. BUT YOU CAN STILL CALL ME BOLT.\"";
-        t[n++]=bugs_freed ? "\"WE SAVED FRIENDS. WE CAN KEEP LOOKING.\"" :
-                            "\"SOME CAGES ARE STILL OUT THERE. LET'S GO.\""; }
-    else if(!endless && !zone_cleared){ t[n++]="\"THE DOOR IS THE WAY DOWN.\""; t[n++]="\"THE ARROW KNOWS. FOLLOW IT.\""; t[n++]="\"THE BOSS SITS AT THE BOTTOM.\""; }
-    else if(!endless && zone<5){ scpy(l1,"\"THIS WORLD IS FREE. NEXT IS "); scat(l1,tint_name[zone+1]); scat(l1,".\""); t[n++]=l1;
+    // The last campaign needs five destroyed Tech Hives AND eight memories.
+    // L on the galaxy map is available only after the first final-lair visit.
+    switch(bolt_next_step()){
+    case 0:
+        t[n++]="\"THE DOOR IS THE WAY DOWN.\"";
+        t[n++]="\"FOLLOW THE ARROW TO THE DUNGEON.\"";
+        t[n++]="\"FREE YOUR FRIENDS. BEAT THE BOSS.\"";
+        break;
+    case 1:
+        txt_copy(l1,sizeof l1,"\"THIS WORLD IS FREE. NEXT IS ");
+        txt_append(l1,sizeof l1,tint_name[zone+1]);
+        txt_append(l1,sizeof l1,".\"");
+        t[n++]=l1;
         t[n++]=story_boss_aftermath[zone];
-        t[n++]="\"PICK AUTOPILOT AND I'LL FLY US.\""; if(zone>=1) t[n++]="\"OR GO DOWN AGAIN. IT'S HARDER. IT PAYS.\""; }
-    else if(!ant_king){ t[n++]="\"THE ANT KING WAITS BELOW.\"";
+        t[n++]="\"AT YOUR SHIP, PICK AUTOPILOT.\"";
+        if(zone>=1) t[n++]="\"OR GO DEEPER FOR A HARDER TIER.\"";
+        break;
+    case 2:
+        t[n++]="\"THE ANT KING WAITS BELOW.\"";
         t[n++]="\"HE KNOWS WHERE THE CAPTIVES WERE TAKEN.\"";
-        t[n++]="\"I'M SCARED. LET'S GO ANYWAY.\""; }
-    else if(beast_stage>=3 && data_cores<8){ scpy(l1,"\"THE OUTPOSTS HOLD MY MEMORY. "); ncat(l1,data_cores); scat(l1," OF 8.\""); t[n++]=l1; t[n++]="\"RED MARKS ON THE MAP. HATCHES ON THE GROUND.\""; t[n++]="\"BRING ME BACK TO MYSELF.\""; }
-    else if(beast_stage>=3){ t[n++]="\"I KNOW MY NAME. THE DAWN.\""; t[n++]="\"FLY INTO THE BEAST. SHOOT ITS CORE.\""; t[n++]="\"I WILL DO THE REST.\""; }
-    else if(ant_king && data_cores>=8){
-        t[n++]="\"MY MEMORIES ARE WHOLE. MY HEART ISN'T.\"";
-        t[n++]="\"OPEN THE MAP. FOLLOW THE BEAST'S SIGNAL.\"";
+        t[n++]="\"WE CAN BRING YOUR FRIENDS HOME.\"";
+        break;
+    case 3:
+        t[n++]="\"THE KING IS GONE. THE MACHINE IS NOT.\"";
+        t[n++]="\"LAUNCH INTO SPACE. STAY ALERT.\"";
+        t[n++]="\"SOMETHING OUT THERE WILL FIND US.\"";
+        break;
+    case 4:
+        t[n++]="\"THE BEAST'S FIVE HIVES KEEP IT ALIVE.\"";
+        bolt_hive_hint(l1,sizeof l1);
+        t[n++]=l1;
+        t[n++]="\"RED STAR ON MAP. BEAT ITS OVERLORD.\"";
+        t[n++]=data_cores<8 ? "\"OUTPOST CORES HOLD MY MEMORIES TOO.\"" : "\"MY NAME IS WHOLE. BREAK THE HIVES.\"";
+        break;
+    case 5:
+        txt_copy(l1,sizeof l1,"\"HIVES DOWN. MY MEMORIES: ");
+        txt_number(l1,sizeof l1,data_cores);
+        txt_append(l1,sizeof l1,"/8.\"");
+        t[n++]=l1;
+        t[n++]="\"FIND THE RED OUTPOST HATCHES.\"";
+        t[n++]="\"MY LAST CORE HOLDS THE HEART'S WORD.\"";
+        break;
+    case 6:
+        t[n++]="\"FIVE HIVES DOWN. EIGHT MEMORIES WHOLE.\"";
+        t[n++]="\"L ON THE GALAXY MAP: BEAST'S LAIR.\"";
+        t[n++]="\"AIM FOR THE CORE. I KNOW THE WORD.\"";
+        break;
+    default:
+        t[n++]="\"THE DAWN CAN FLY AGAIN. THANK YOU.\"";
+        t[n++]="\"THE GALAXY STILL HOLDS NEW WORLDS.\"";
+        t[n++]=bugs_freed ? "\"WE SAVED FRIENDS. WE CAN KEEP LOOKING.\"" :
+                            "\"SOME CAGES ARE STILL OUT THERE. LET'S GO.\"";
+        break;
     }
-    else { t[n++]="\"THE GALAXY IS OPEN. GO ANYWHERE.\"";
-           t[n++]="\"RED OUTPOSTS ON THE MAP HOLD MY PAST.\""; }
     // Make the companion's advice match the job the player actually took.
     // qhint lives until the card finishes; no new global RAM is needed.
     char qhint[48];
@@ -384,7 +437,7 @@ static void bolt_talk(volatile u16 *pg){
         else if(q_type==Q_RESCUE){ scpy(qhint,"\"EXTRA CAGES WAIT ON FLOOR B"); ncat(qhint,q_floor); scat(qhint,".\""); }
         else if(q_type==Q_CHAMP){ scpy(qhint,"\"THE NAMED FOE WAITS ON FLOOR B"); ncat(qhint,q_floor); scat(qhint,".\""); }
         else if(q_type==Q_FETCH){ scpy(qhint,"\"THE LOST TREASURE LIES ON B"); ncat(qhint,q_floor); scat(qhint,".\""); }
-        else if(q_type==Q_BOSS) scpy(qhint,"\"DEFEAT EVERY BOSS AT THE BOTTOM.\"");
+        else if(q_type==Q_BOSS){ scpy(qhint,"\"ZONE BOSS ON FLOOR B"); ncat(qhint,q_floor); scat(qhint,".\""); }
         else if(q_type==Q_HUNT) scpy(qhint,"\"SLAY THE MONSTERS IN THIS WORLD.\"");
         else scpy(qhint,"\"THE SHIP BOARD WILL TAKE YOUR GOODS.\"");
         if(qhint[0]) t[n++]=qhint;
@@ -652,17 +705,17 @@ static int cc_run(volatile u16 *pg, int human, int first){
             if(selp){ text(pg,128,39,"A: LOCK  B: MATCH",C_CYAN,1); text(pg,128,47,"L/R: COPY/PASTE COLOUR",C_CYAN,1); text(pg,128,55,"<>: TURN   ^v: POSE",C_CYAN,1); } else text(pg,128,39,"HOLD SEL: MORE",U_RAISE,1);
             ctext(pg,178,103,nm,C_GOLD);
             { int nc=0; for(int i=0;i<nr;i++) if(R[i].kind==3 && (!R[i].dep || *R[i].dep) && nc<10){ BG_PAL[232+nc]=*R[i].c; rect(pg,127+nc*10,113,9,5,232+nc); nc++; } }     // every colour at a glance
-            if(human){ int cl=hum_calling(); scpy(b,cal_name[cl]); scat(b,": "); scat(b,cal_fx[cl]); ctext(pg,178,122,b,cl==CAL_NONE?C_DGREY:C_GOLD); }
+            if(human){ int cl=hum_calling(); txt_copy(b,sizeof b,cal_name[cl]); txt_append(b,sizeof b,": "); txt_append(b,sizeof b,cal_fx[cl]); ctext(pg,178,122,b,cl==CAL_NONE?C_DGREY:C_GOLD); }
             else { int nl=0; for(int i=0;i<nr;i++) nl+=(lock>>i)&1; if(nl){ scpy(b,""); ncat(b,nl); scat(b," LOCKED"); ctext(pg,178,122,b,C_GOLD); } else if(first) ctext(pg,178,122,"CHANGE IT AT YOUR MIRROR",C_DGREY); }
             if(hn){ scpy(b,"B: UNDO ("); ncat(b,hn); scat(b,")"); } else scpy(b, first ? "B: CANCEL" : "B: BACK");
             ui_lhint(pg,127,131,b,C_GREY);
             { char ds[44]; const char *dn=(human&&hum.style&&cr->nm2)?cr->nm2:cr->nm;
               if(note_t) wrap_text(pg,10,129,28,note,C_GOLD,2);
-              else { if(cr->kind==0) scpy(ds,"A: TYPE A NAME. UP TO 8 LETTERS"); else if(cr->kind==1) scpy(ds,"LEFT/RIGHT: TRY A READY-MADE LOOK");
-                  else if(cr->kind==4) scpy(ds,"LEFT/RIGHT: DRESS FOR A CALLING. IT GIVES PERKS");
-                  else if(cr->kind==5) scpy(ds,"LEFT/RIGHT: LOAD OR SAVE SLOT 1-3. A: DO IT");
-                  else if(cr->kind==2){ scpy(ds,"LEFT/RIGHT: CHANGE THE "); scat(ds,dn); }
-                  else if(on) scpy(ds,"LEFT/RIGHT: BROWSE. A: MIX YOUR OWN"); else scpy(ds,"TURN ITS PART ON FIRST");
+              else { if(cr->kind==0) txt_copy(ds,sizeof ds,"A: TYPE A NAME. UP TO 8 LETTERS"); else if(cr->kind==1) txt_copy(ds,sizeof ds,"LEFT/RIGHT: TRY A READY-MADE LOOK");
+                  else if(cr->kind==4) txt_copy(ds,sizeof ds,"LEFT/RIGHT: CHOOSE A CALLING FOR PERKS");
+                  else if(cr->kind==5) txt_copy(ds,sizeof ds,"LEFT/RIGHT: LOAD/SAVE SLOT 1-3. A: OK");
+                  else if(cr->kind==2){ txt_copy(ds,sizeof ds,"LEFT/RIGHT: CHANGE THE "); txt_append(ds,sizeof ds,dn); }
+                  else if(on) txt_copy(ds,sizeof ds,"LEFT/RIGHT: BROWSE. A: MIX YOUR OWN"); else txt_copy(ds,sizeof ds,"TURN ITS PART ON FIRST");
                   wrap_text(pg,10,129,28,ds,C_GREY,2); } }
             ui_foot(pg,"A: CHANGE  L/R: TAB","SEL: SURPRISE  START: DONE"); }
         t++; int facing=(t/150)&1;
@@ -754,7 +807,7 @@ static const HelpLine help_pg[18][7]={
   {{"SEL","OPEN IT IN SPACE. IT OPENS ON YOUR NEXT STAR"},{"A","JUMP TO THE PICKED STAR (USES FUEL)"},{"","IT SHOWS LIGHT YEARS AND DAYS FOR THE TRIP"},{"","RED MARKS ARE DRONE OUTPOSTS"},{"L","FIND THE TECHNOBEAST"},{"START","NEXT CLUSTER, FAR WARP, UNIVERSE JUMP"},{"","FAVOURITES: JUMP STRAIGHT TO ONE"}},
   {{"","AT YOUR SHIP: MIRROR REMAKES YOUR BUG"},{"","HANGAR BUILDS YOUR SHIP IN 3D"},{"","KART CLUB: RACE ANY TIME"},{"","YOUR SHAPE: BECOME A CREATURE OR HUMANOID"},{"","HUMANOIDS HOLD TOOLS: PICKAXE, SWORD, BLASTER"},{"SEL","HUMANOID: SELECT + UP/DN SWITCHES THE TOOL"},{"","SELECT SURPRISES YOU IN THE CREATORS"}},
   {{"1","FOLLOW THE ARROW TO THE DOOR. GO DOWN"},{"2","BEAT THE BOSS AT THE BOTTOM"},{"3","AT YOUR SHIP: AUTOPILOT TO THE NEXT STAR"},{"","MINE ORE. SELL IT, OR UPGRADE GEAR"},{"","DRONE OUTPOSTS: FIND THE KEYCARD, SMASH THE CORE"},{"","EACH CORE GIVES BOLT A MEMORY BACK"},{"","BEAT A BOSS, GO BACK DOWN ITS DOOR: NEW TIER"}},
-  {{"","THE TECHNOBEAST EATS SHIPS TO GROW"},{"","YOU MEET IT 3 TIMES. SHOOT ITS GLOWING CORE"},{"","ALL 8 CORES: 8X DAMAGE (BOLT SAYS HIS NAME)"},{"","ITS WOUNDS NEVER HEAL. WARP OUT, COME BACK"},{"","AFTER THE ANT KING: 5 TECH HIVES KEEP IT SAFE"},{"","DIVE EACH HIVE. THE OVERLORD WAITS BELOW"},{"","DEAD HIVES CRACK ITS ARMOUR: 2X DAMAGE EACH"}},
+  {{"","AFTER THE KING, FACE THE BEAST IN SPACE"},{"","5 TECH HIVES KEEP IT FROM DYING"},{"","THE NEXT HIVE IS MARKED RED ON THE MAP"},{"","DIVE IN. BEAT ITS OVERLORD BELOW"},{"","EACH HIVE DOUBLES YOUR BEAST DAMAGE"},{"","8 OUTPOST CORES RESTORE BOLT'S TRUE NAME"},{"","BEAT THE BEAST WITH 8 CORES: FREE DAWN"}},
   {{"","BOLT TELLS YOU WHAT TO DO NEXT. ASK HIM"},{"","START > FEATS AND EXTRAS: GOALS AND UNLOCKS"},{"","START > WORLD: HOW BIG IS IT? AFTER THE STORY"},{"","FEATS PAY GOLD AND FAME. FAME GIVES PERKS"},{"","KART WORLD AND MORE OPEN AFTER THE ENDING"},{"","STUCK? EASIER DIFFICULTY IS IN OPTIONS"},{"","TITLE: UP UP DOWN DOWN LT RT LT RT B A"}},
 };
 static const char *const help_ttl[18]={"THE BASICS","ON A PLANET","THINGS TO DO UP HERE","CITIES","IN A DUNGEON","FIGHTING","DUNGEON FLOORS","SPELLS AND BAG","STAYING ALIVE","GEAR","BUDDY AND FRIENDS","IN SPACE","STATIONS AND TRADE","THE GALAXY MAP","YOUR LOOK AND SHIP","YOUR QUEST","THE BIG BAD","TIPS"};
@@ -916,6 +969,67 @@ static void st_spend(int i, int step, int dir, s64 *add){       // the BUG page:
     if(n<=0){ sfx(4); scpy(menu_msg, dir>0 ? "NO POINTS LEFT: LEVEL UP FOR MORE" : "ONLY THIS VISIT'S POINTS COME BACK"); return; }
     s64 oldmax=maxh; *sv[i]=sadd(*sv[i],dir*n); stat_pts=sadd(stat_pts,-dir*n); add[i]=sadd(add[i],dir*n); menu_msg[0]=0;
     recalc(); hearts=sadd(hearts,sadd(maxh,-oldmax)); if(hearts<1) hearts=1; if(hearts>maxh) hearts=maxh; if(mp>maxmp) mp=maxmp; sfx(dir>0?2:4); }
+// A small, optional story journal on the QUEST page. It follows the same
+// campaign-phase gate as Bolt's spoken guidance: no new save fields, quest
+// counters or per-frame work. Unseen revelations stay hidden.
+static const char *const story_chapter[8]={
+    "THE CAPTIVE WORLDS", "A STAR FREED", "THE LAST ANTHILL",
+    "THE KING'S MACHINE", "THE FIVE TECH HIVES", "BOLT'S LOST MEMORIES",
+    "THE HEART OF THE BEAST", "A NEW DAWN"
+};
+static const char *const story_journal_words[8][4]={
+    {"THE ANT KING'S QUEENS STILL HOLD BUGS.",
+     "FOLLOW THE ARROW TO THE DUNGEON DOOR.",
+     "FREE FRIENDS AND DEFEAT THE QUEEN.",
+     "THEN THE NEXT STAR WILL OPEN."},
+    {"ONE QUEEN IS DOWN; THIS WORLD IS FREE.",
+     "THE SHIP'S AUTOPILOT KNOWS THE ROUTE.",
+     "MORE FRIENDS WAIT ON THE NEXT STAR.",
+     "DEEPER TIERS ARE OPTIONAL CHALLENGES."},
+    {"THE CAGES AND SHIP PARTS LEAD HERE.",
+     "THE ANT KING WAITS BELOW THE ANTHILL.",
+     "FIND YOUR FRIENDS AND DEFEAT HIM.",
+     "BOLT STILL FEARS WHAT THE ANTS DUG UP."},
+    {"THE KING HAS FALLEN. HIS MACHINE LIVES.",
+     "SOMETHING HUNGRY STIRS BEYOND THE STARS.",
+     "LAUNCH INTO SPACE AND STAY READY.",
+     "BOLT RECOGNIZES A VOICE INSIDE IT."},
+    {"FIVE TECH HIVES FEED THE BEAST.",
+     "EACH HIVE HOLDS AN OVERLORD BELOW.",
+     "FOLLOW THE RED STAR TO THE NEXT ONE.",
+     "BREAK ITS ARMOUR BEFORE THE LAST FIGHT."},
+    {"THE HIVES ARE QUIET; THE BEAST CAN FALL.",
+     "BOLT'S MEMORIES LIE IN DRONE OUTPOSTS.",
+     "FIND THE RED HATCHES AND SMASH THE CORES.",
+     "THE LAST MEMORY HOLDS A SECRET WORD."},
+    {"FIVE HIVES DOWN. EIGHT CORES RECOVERED.",
+     "BOLT REMEMBERS THE WORD THE KING FEARED.",
+     "ON THE MAP, L OPENS THE BEAST'S LAIR.",
+     "AIM FOR THE GLOWING CORE. END THE HUNGER."},
+    {"THE MOUTH IS BROKEN. DAWN FLIES AGAIN.",
+     "THE KING'S CAGES CAN NO LONGER HOLD US.",
+     "THERE ARE STILL WORLDS TO HELP AND SEE.",
+     "EVERY BUG WE BRING HOME MATTERS."}
+};
+static const char *story_journal_line(int stage, int line){
+    if((unsigned)stage>=8u || (unsigned)line>=4u) return "";
+    return story_journal_words[stage][line];
+}
+static void story_journal_detail(char *out,int cap,int stage){
+    if(cap<1) return;
+    txt_copy(out,cap,"");
+    switch(stage){
+    case 0: txt_copy(out,cap,"CURRENT WORLD: "); if(!endless && zone>=0 && zone<6) txt_append(out,cap,tint_name[zone]); break;
+    case 1: txt_copy(out,cap,"NEXT STAR: "); if(zone>=0 && zone<5) txt_append(out,cap,tint_name[zone+1]); break;
+    case 2: txt_copy(out,cap,"DESTINATION: THE ANTHILL"); break;
+    case 3: txt_copy(out,cap,"NEXT: LAUNCH INTO SPACE"); break;
+    case 4: bolt_hive_hint(out,cap); break;       // real hive name and floor
+    case 5: txt_copy(out,cap,"MEMORIES FOUND: "); txt_number(out,cap,data_cores); txt_append(out,cap,"/8"); break;
+    case 6: txt_copy(out,cap,"HIVES 5/5  MEMORIES 8/8"); break;
+    case 7: txt_copy(out,cap,"DAWN FREE. GALAXY OPEN."); break;
+    default: txt_copy(out,cap,"STORY NOT AVAILABLE"); break;
+    }
+}
 static void char_screen_(volatile u16 *pg);
 static void char_screen(volatile u16 *pg){ int sh=shd_begin(); char_screen_(sh?VISPG:pg); shd_end(sh); }
 static void char_screen_(volatile u16 *pg){
@@ -1028,12 +1142,25 @@ static void char_screen_(volatile u16 *pg){
                     }
                 }
                 ui_panel(pg,4,74,232,74); y=77;
-                if(endless){ scpy(b,"ENDLESS GALAXY  WORLD "); ncat(b,world_no); scat(b,"  DEEPEST B"); ncat(b,best_depth); text(pg,12,y,b,C_CYAN,1); y+=10; }
-                ui_head(pg,9,y,222,"WHAT YOU HAVE LEARNED",C_GREEN); y+=10;
-                text(pg,12,y,"BERRIES",U_GLOW,1); y+=8;
-                for(int i=0;i<8;i++){ scpy(b,berry_col[i]); scat(b,":"); scat(b, berry_known[i]?berry_eff[berry_map[i]]:"?"); text(pg,12+(i&3)*56,y+(i>>2)*7,b,berry_known[i]?C_WHITE:C_DGREY,1); }
-                y+=17; text(pg,12,y,"SEEDS",U_GLOW,1); y+=8;
-                for(int i=0;i<6;i++){ scpy(b,seed_look[i]); scat(b,":"); scat(b, seed_known[i]?seed_eff[seed_map[i]]:"?"); text(pg,12+(i%3)*74,y+(i/3)*7,b,seed_known[i]?C_WHITE:C_DGREY,1); }
+                if(sub){
+                    // A opens a live story recap; the original berry/seed
+                    // research remains accessible with another A.
+                    int stage=bolt_next_step();
+                    ui_head(pg,9,y,222,"STORY SO FAR",C_GOLD); y+=10;
+                    text(pg,12,y,story_chapter[stage],C_CYAN,1); y+=9;
+                    story_journal_detail(b,sizeof b,stage);
+                    text(pg,12,y,b,C_GOLD,1); y+=10;
+                    for(int i=0;i<4;i++){ text(pg,12,y,story_journal_line(stage,i),C_WHITE,1); y+=9; }
+                    foot="A: FIELD NOTES";
+                } else {
+                    if(endless){ scpy(b,"ENDLESS GALAXY  WORLD "); ncat(b,world_no); scat(b,"  DEEPEST B"); ncat(b,best_depth); text(pg,12,y,b,C_CYAN,1); y+=10; }
+                    ui_head(pg,9,y,222,"WHAT YOU HAVE LEARNED",C_GREEN); y+=10;
+                    text(pg,12,y,"BERRIES",U_GLOW,1); y+=8;
+                    for(int i=0;i<8;i++){ scpy(b,berry_col[i]); scat(b,":"); scat(b, berry_known[i]?berry_eff[berry_map[i]]:"?"); text(pg,12+(i&3)*56,y+(i>>2)*7,b,berry_known[i]?C_WHITE:C_DGREY,1); }
+                    y+=17; text(pg,12,y,"SEEDS",U_GLOW,1); y+=8;
+                    for(int i=0;i<6;i++){ scpy(b,seed_look[i]); scat(b,":"); scat(b, seed_known[i]?seed_eff[seed_map[i]]:"?"); text(pg,12+(i%3)*74,y+(i/3)*7,b,seed_known[i]?C_WHITE:C_DGREY,1); }
+                    foot="A: STORY RECAP";
+                }
             } else if(page==4){
                 ui_panel(pg,4,37,232,111); y=40;
                 if(sub){ relic_shelf(pg,y); foot="A: SHOW YOUR FEATS"; }
@@ -1093,7 +1220,7 @@ static void char_screen_(volatile u16 *pg){
             if(page==0) st_spend(cur,pt_step,1,st_add);
             if(page==1 && bag_n){ use_index(cur); if(cur>=bag_n && cur) cur--; }
             if(page==2 && spell_ok(cur)) spell_sel=cur;
-            if(page==4){ sub^=1; sfx(2); }
+            if(page==3 || page==4){ sub^=1; sfx(2); }
             if(page==7){ int r=fav_add_here(); scpy(menu_msg, r>=0 ? "SAVED TO YOUR FAVOURITES" : r==-2 ? "IT IS ALREADY A FAVOURITE" : r==-3 ? "31 UNIVERSES IN USE" : "FAVOURITES ARE FULL (256)"); if(r>=0) sfx(6); }
             if(page==5){ sys_action(pg,cur); if(sys_req) break; }
             if(page==8){ if(extras_press(pg,cur)) break; }
@@ -1119,15 +1246,22 @@ static void char_screen_(volatile u16 *pg){
 // ---------------------------------------------------------------- the ship: shops, quest board
 EW static Gear stock[6];
 static void restock(void){ int il=dlv()*3+clampi(level); for(int i=0;i<6;i++) stock[i]=roll_gear(i<2?IT_THORN:i<4?IT_SHELL:IT_CHARM, il, 10); }
-static void make_quest(void){
-    q_type=1+rndi(NQ-1); if(q_type==Q_BOSS && endless) q_type=Q_HUNT; q_have=0; q_done=0; q_zone=zone; q_world=world_no;
+static int quest_offer_next(int type,int dir,int is_endless){
+    do { type+=dir; if(type<=Q_NONE)type=NQ-1; if(type>=NQ)type=1; }
+    while(is_endless && type==Q_BOSS);
+    return type;
+}
+static void make_quest_type(int requested){
+    q_type=requested>Q_NONE && requested<NQ ? requested : 1+rndi(NQ-1);
+    if(q_type==Q_BOSS && endless) q_type=Q_HUNT;
+    q_need=0; q_have=0; q_done=0; q_zone=zone; q_world=world_no;
     int maxf = endless ? (best_depth>3?best_depth:3) : zone_floors();
     q_floor = 1+rndi(maxf);
     q_gold = 60 + dlv()*40 + q_floor*10; q_fame = 15 + dlv()*6;
     char b[40];
     switch(q_type){
         case Q_HUNT: q_need=8+dlv()*2+rndi(6); scpy(b,"SLAY "); ncat(b,q_need); scat(b," MONSTERS"); break;
-        case Q_CHAMP: q_need=1+rndi(6); scpy(b,"SLAY "); scat(b,quest_champ_names[q_need-1]); scat(b," ON B"); ncat(b,q_floor); q_gold+=60; q_fame+=10; break;
+        case Q_CHAMP: q_need=1+rndi(NQCHAMP); scpy(b,"SLAY "); scat(b,quest_champ_names[q_need-1]); scat(b," ON B"); ncat(b,q_floor); q_gold+=60; q_fame+=10; break;
         case Q_FETCH: scpy(b,"FIND THE LOST TREASURE ON B"); ncat(b,q_floor); break;
         case Q_BOSS: q_floor=zone_floors(); q_gold+=150; q_fame+=25; scpy(b,"SLAY THE BOSS ON B"); ncat(b,q_floor); break;        // the zone boss waits on the last floor
         case Q_SHARDS: q_need=2+rndi(2); if(q_need>maxf) q_need=maxf; if(q_floor<q_need) q_floor=q_need; q_gold+=q_need*15; scpy(b,"FIND "); ncat(b,q_need); scat(b,q_need==1?" SHARD B":" SHARDS B"); ncat(b,q_floor-q_need+1); scat(b,"-"); ncat(b,q_floor); break;
@@ -1137,6 +1271,7 @@ static void make_quest(void){
     }
     b[23]=0; scpy(q_name,b);
 }
+static void make_quest(void){make_quest_type(Q_NONE);}
 static void (*list_desc)(int,char*,int*)=0;      // an optional second line about the picked row
 static int list_pick_(volatile u16 *pg, const char *title, int n, void (*row)(int,char*,int*), int *sel, const char *help);
 static int list_pick(volatile u16 *pg, const char *title, int n, void (*row)(int,char*,int*), int *sel, const char *help){ int sh=shd_begin(); int r=list_pick_(sh?VISPG:pg,title,n,row,sel,help); shd_end(sh); return r; }
@@ -1293,36 +1428,39 @@ static void sm_cost(int r, char *b){ const Recipe *q=&sm_rec[r]; int k=q->kind?1
     ncat(b,q->na); scat(b," "); scat(b,k?sm_name[q->a]:ore_def[q->a].name);
     if(q->nb){ scat(b," + "); ncat(b,q->nb); scat(b," "); scat(b,k?sm_name[q->b]:ore_def[q->b].name); } }
 static void sm_row(int i, char *b, int *c){ if(i>=sm_cnt(sm_nv,sm_pg)){ sm_next(b,c,sm_nv,sm_pg); return; } int r=sm_view[sm_pg*SM_PS+i]; const Recipe *q=&sm_rec[r]; scpy(b,sm_outname(r)); while(textlen(b)<13) scat(b," "); sm_cost(r,b);
-    *c = ((q->kind==2 && ore_tool>=q->out) || (q->kind>=3 && sp_have(q->kind)>=sp_cap(q->kind))) ? C_DGREY : sm_batches(r)>0 ? C_GREEN : C_WHITE; }
+    *c = ((q->kind<=1 && !sm_room(q->out)) || (q->kind==2 && ore_tool>=q->out) || (q->kind>=3 && sp_have(q->kind)>=sp_cap(q->kind))) ? C_DGREY : sm_batches(r)>0 ? C_GREEN : C_WHITE; }
 static void sm_job_line(char *b, int *c){ b[0]=0; if(!sm_job) return;
-    if(sm_ready()){ scpy(b,"SMELT DONE! A: COLLECT"); *c=C_GREEN; return; }
+    if(sm_ready()){ if(!sm_room(sm_rec[sm_job-1].out)){ scpy(b,"BAR STOCK FULL! SELL SOME"); *c=C_RED; } else { scpy(b,"SMELT DONE! A: COLLECT"); *c=C_GREEN; } return; }
     scpy(b,"SMELTING "); ncat(b,sm_jn); scat(b," "); scat(b,sm_name[sm_rec[sm_job-1].out]); scat(b,": "); ncat(b,sm_left()); scat(b,"S LEFT"); *c=C_GOLD; }
 static void sm_rdesc(int i, char *b, int *c){ b[0]=0; *c=C_GREY; if(i<0){ sm_job_line(b,c); return; }
     if(i>=sm_cnt(sm_nv,sm_pg)){ scpy(b,"A: SHOW THE NEXT PAGE"); return; }
     int r=sm_view[sm_pg*SM_PS+i]; const Recipe *q=&sm_rec[r];
-    if(q->kind==0){ scpy(b,"MAKES 1 PER "); ncat(b,q->na); scat(b," "); scat(b,ore_def[q->a].name); scat(b,". "); ncat(b,SM_SECS); scat(b,"S EACH"); }
-    else if(q->kind==1){ scpy(b,"YOU HAVE "); ncat(b,sm_n[q->out]); scat(b,"  YOU CAN MAKE "); ncat(b,sm_batches(r)); }
+    if(q->kind==0){ if(!sm_room(q->out)){ scpy(b,"BAR STOCK FULL. SELL SOME"); *c=C_RED; } else { scpy(b,"MAKES 1 PER "); ncat(b,q->na); scat(b," "); scat(b,ore_def[q->a].name); scat(b,". "); ncat(b,SM_SECS); scat(b,"S EACH"); } }
+    else if(q->kind==1){ if(!sm_room(q->out)){ scpy(b,"PART STOCK FULL. SELL SOME"); *c=C_RED; } else { scpy(b,"YOU HAVE "); ncat(b,sm_n[q->out]); scat(b,"  YOU CAN MAKE "); ncat(b,sm_batches(r)); } }
     else if(q->kind>=3){ if(sp_have(q->kind)>=sp_cap(q->kind)) scpy(b,"FULLY FITTED"); else { scpy(b,"FITTED "); ncat(b,sp_have(q->kind)); scat(b,"/"); ncat(b,sp_cap(q->kind)); scat(b,". "); scat(b,sp_what[q->kind-3]); } }
     else { if(ore_tool>=q->out) scpy(b,"YOU ALREADY MINE WITH THIS OR BETTER"); else if(ore_tool<q->out-1){ scpy(b,"FIRST MAKE THE "); scat(b,ore_tool_name[q->out-1]); } else scpy(b,"IT REPLACES YOUR MINING TOOL"); } }
 static void sm_make(int r){
     const Recipe *q=&sm_rec[r]; char b[44];
-    if(sm_ready()){ int o=sm_rec[sm_job-1].out, n=sm_collect(); scpy(b,"COLLECTED "); ncat(b,n); scat(b," "); scat(b,sm_name[o]); say(b); sfx(7); return; }
+    if(sm_ready()){ int o=sm_rec[sm_job-1].out, n=sm_collect(); if(!n){ say("BAR STOCK FULL. SELL SOME FIRST"); return; }
+        scpy(b,"COLLECTED "); ncat(b,n); scat(b," "); scat(b,sm_name[o]); say(b); sfx(7); return; }
     if(q->kind==0){
         if(sm_job){ scpy(b,"THE SMELTER IS BUSY: "); ncat(b,sm_left()); scat(b,"S"); say(b); return; }
-        int n=sm_batches(r); if(n<1){ say("NOT ENOUGH ORE"); return; } if(n>SM_MAXB) n=SM_MAXB;
+        int room=sm_room(q->out); if(!room){ say("BAR STOCK FULL. SELL SOME FIRST"); return; }
+        int n=sm_batches(r); if(n<1){ say("NOT ENOUGH ORE"); return; } if(n>SM_MAXB) n=SM_MAXB; if(n>room) n=room;
         ore_take(q->a,q->na*n); if(q->nb) ore_take(q->b,q->nb*n);
         sm_job=(u8)(r+1); sm_jn=(u8)n; sm_done=play_secs()+SM_SECS*n;
         scpy(b,"SMELTING "); ncat(b,n); scat(b," "); scat(b,sm_name[q->out]); scat(b," ("); ncat(b,SM_SECS*n); scat(b,"S)"); say(b); sfx(6); return; }
     if(q->kind>=3 && sp_have(q->kind)>=sp_cap(q->kind)){ say("THAT PART IS FULLY FITTED"); return; }
     if(q->kind==2){ if(ore_tool>=q->out){ say("YOU HAVE ONE ALREADY"); return; } if(ore_tool<q->out-1){ scpy(b,"FIRST MAKE THE "); scat(b,ore_tool_name[q->out-1]); say(b); return; } }
+    if(q->kind==1 && !sm_room(q->out)){ say("PART STOCK FULL. SELL SOME FIRST"); return; }
     if(sm_batches(r)<1){ say("NOT ENOUGH BARS OR PARTS"); return; }
     sm_n[q->a]-=(u16)q->na; if(q->nb) sm_n[q->b]-=(u16)q->nb;
-    if(q->kind==1){ if(sm_n[q->out]<9999) sm_n[q->out]++; scpy(b,"MADE 1 "); scat(b,sm_name[q->out]); say(b); sfx(6); }
+    if(q->kind==1){ sm_n[q->out]++; scpy(b,"MADE 1 "); scat(b,sm_name[q->out]); say(b); sfx(6); }
     else if(q->kind>=3){ sp_add(q->kind); scpy(b,sp_name[q->kind-3]); scat(b," FITTED: "); ncat(b,sp_have(q->kind)); scat(b,"/"); ncat(b,sp_cap(q->kind)); say(b); sfx(6); }
     else { ore_tool=q->out; scpy(b,"NOW YOU MINE WITH: "); scat(b,ore_tool_name[q->out]); say(b); sfx(6); hud_now(); } }
 static void sm_srow(int i, char *b, int *c){ if(i>=sm_cnt(sm_sn,sm_pg)){ sm_next(b,c,sm_sn,sm_pg); return; } int m=sm_sbase+sm_pg*SM_PS+i; scpy(b,sm_name[m]); while(textlen(b)<14) scat(b," "); ncat(b,sm_n[m]); while(textlen(b)<22) scat(b," "); ncat(b,sm_px(m)); scat(b,"G EACH"); *c=sm_n[m]?C_WHITE:C_DGREY; }
 static void smelter_row(int i, char *b, int *c){ *c=C_WHITE;
-    if(i==0){ scpy(b,"SMELT ORE"); while(textlen(b)<20) scat(b," "); if(sm_ready()){ scat(b,"DONE!"); *c=C_GREEN; } else if(sm_job){ ncat(b,sm_left()); scat(b,"S LEFT"); *c=C_GOLD; } }
+    if(i==0){ scpy(b,"SMELT ORE"); while(textlen(b)<20) scat(b," "); if(sm_ready()){ if(!sm_room(sm_rec[sm_job-1].out)){ scat(b,"STOCK FULL"); *c=C_RED; } else { scat(b,"DONE!"); *c=C_GREEN; } } else if(sm_job){ ncat(b,sm_left()); scat(b,"S LEFT"); *c=C_GOLD; } }
     else if(i==1) scpy(b,"MAKE PARTS AND TOOLS");
     else if(i==2){ scpy(b,"BARS"); while(textlen(b)<20) scat(b," "); int n=0; for(int k=0;k<7;k++) n+=sm_n[k]; ncat(b,n); }
     else if(i==3){ scpy(b,"PARTS"); while(textlen(b)<20) scat(b," "); int n=0; for(int k=7;k<NMAT;k++) n+=sm_n[k]; ncat(b,n); }
@@ -1349,7 +1487,7 @@ static void mn_row(int i, char *b, int *c){
     if(i==0){ scpy(b,"SELL ALL ORE"); while(textlen(b)<20) scat(b," "); ncat(b,ore_sellval()); scat(b,"G"); *c=ore_bagn()?C_GOLD:C_DGREY; }
     else if(i==1){ scpy(b,"UPGRADE YOUR TOOL"); while(textlen(b)<20) scat(b," "); if(ore_tool<3){ scat(b,ore_tool_name[ore_tool+1]); *c=ore_can_up()?C_CYAN:C_WHITE; } else { scat(b,"MAXED"); *c=C_DGREY; } }
     else if(i==2){ scpy(b,"ORE BAG"); while(textlen(b)<20) scat(b," "); ncat(b,ore_bagn()); scat(b," ORES"); *c=C_WHITE; }
-    else { scpy(b,"SMELTER"); while(textlen(b)<20) scat(b," "); if(sm_ready()){ scat(b,"DONE!"); *c=C_GREEN; } else if(sm_job){ ncat(b,sm_left()); scat(b,"S LEFT"); *c=C_GOLD; } else { scat(b,"BARS, PARTS, TOOLS"); *c=C_CYAN; } } }
+    else { scpy(b,"SMELTER"); while(textlen(b)<20) scat(b," "); if(sm_ready()){ if(!sm_room(sm_rec[sm_job-1].out)){ scat(b,"STOCK FULL"); *c=C_RED; } else { scat(b,"DONE!"); *c=C_GREEN; } } else if(sm_job){ ncat(b,sm_left()); scat(b,"S LEFT"); *c=C_GOLD; } else { scat(b,"BARS, PARTS, TOOLS"); *c=C_CYAN; } } }
 static void mn_desc(int i, char *b, int *c){ b[0]=0; *c=C_GREY;
     if(i==0) scpy(b,"SELL EVERY ORE YOU CARRY (STATIONS PAY BY WORLD)");
     else if(i==1){ if(ore_tool>=3){ scpy(b,"YOUR LASER CUTTER BREAKS ANY VEIN"); return; } int t=ore_tool+1; scpy(b,"COSTS "); ncat(b,ore_up_gold[t]); scat(b,"G");
@@ -1387,11 +1525,49 @@ static int wrap_text(volatile u16 *pg, int x, int y, int maxc, const char *s, in
 static void shop_prev_copy(volatile u16 *pg, volatile u16 *bp){ for(int y=SK_Y;y<SK_Y+SK_H;y++){ volatile u16 *src=bp+y*120+SK_X/2, *dst=pg+y*120+SK_X/2; for(int x=0;x<SK_W/2;x++) dst[x]=src[x]; } }
 // ---- the ship menu: four tabs (L/R or LEFT/RIGHT), a few big rows on each, and a line that says what the row does.
 // the ids below are the old row numbers, so every action further down is unchanged. START = take off from any tab.
-static const u8 shop_tab_n[4]={3,5,5,4};
-static const u8 shop_tab_id[4][5]={{0,14,13,0,0},{1,15,2,3,4},{5,6,8,7,16},{9,12,10,11,0}};
+// Shipboard field manual. Read only on demand; no gameplay tick or saved state.
+#define NFIELD 12
+#define FIELD_VISIBLE 8
+static const char *const field_title[NFIELD]={"FIRST EXPEDITION","DUNGEON COMBAT","MINING AND CRAFTING","SPACE PILOTING","TRADE AND QUESTS","BUDDY AND GEAR","EXPLORING NEW WORLDS","KART AND CHALLENGES","HAZARDS AND FLOOR GOALS","PILOT NAVIGATION AND TRADE","RACE CHECKPOINTS","CHOOSING CONTRACTS"};
+static const char *const field_lines[NFIELD][6]={
+    {"FOLLOW THE GOLD ARROW TO THE DOOR.","TAP SELECT TO CHANGE PLANET CAMERA.","HOLD SELECT + L/R TO SWITCH TARGET.","A OPENS DOORS AND TALKS TO LOCALS.","BUY FOOD AND POTIONS AT YOUR SHIP.","START OPENS YOUR BAG, MAP AND QUEST."},
+    {"RED EXCLAMATION MARKS AN ATTACK.","STEP BACK OR STRAFE BEFORE IT LANDS.","DOUBLE TAP L OR R TO DODGE SIDEWAYS.","THREE BITES IN A ROW TRIGGER CRUNCH.","HOLD SELECT TO AIM A LEARNED SPELL.","KEEP A WARP CRYSTAL FOR YOUR RETURN."},
+    {"BITE A VEIN WITH THE RIGHT TOOL TIER.","RICHER ORE IS FOUND IN DEEPER SHAFTS.","A FULL ORE BAG LEAVES THE VEIN INTACT.","USE CARE > MINING TO UPGRADE YOUR TOOL.","AT THE WORKBENCH, UPGRADE YOUR GEAR.","KEEP ORE FOR SMELTING OR SELL FOR GOLD."},
+    {"B THRUSTS. R BRAKES AND TRACTORS LOOT.","SLOW DOWN BEFORE LANDING OR DOCKING.","HOLD L + A TO FIRE NEAR LANDING ZONES.","UP DIVES AND DOWN CLIMBS IN 3D FLIGHT.","START CHANGES VIEW. SELECT OPENS MAP.","GREEN FUEL. CYAN REPAIR. GOLD CARGO."},
+    {"STATIONS BUY AND SELL CARGO GOODS.","PRICES CHANGE WITH THE LOCAL ECONOMY.","SHOP > QUEST BOARD OFFERS SIDE JOBS.","CHECK THE LISTED WORLD AND FLOOR.","BRING JOBS USE GOODS ALREADY IN YOUR BAG.","CLAIM REWARDS BEFORE TAKING A NEW JOB."},
+    {"FEED BUDDY FISH TO CHANGE HIS FORM.","YOUR PET GAINS LEVELS AS YOU GAIN XP.","COMPARE GEAR ON THE START > GEAR PAGE.","A EQUIPS AN ITEM FROM YOUR BAG.","CARE HEALS BOTH YOU AND BUDDY.","KEEP UNIQUES SAFE IN THE TROPHY CASE."},
+    {"CITIES HAVE SHOPS AND LOCAL JOBS.","RUINS CAN HIDE RIDDLES AND REWARDS.","LOOK FOR RESOURCE NODES AND FOSSILS.","WEATHER AND GRAVITY CHANGE HOW YOU MOVE.","CHECK YOUR FUEL BEFORE A LONG JUMP.","TALK TO BOLT FOR THE NEXT STORY GOAL."},
+    {"GO > KART CLUB OPENS THE RACING MODE.","TRY DIFFERENT KARTS AND TRACKS.","THE TRACK MAKER BUILDS CUSTOM COURSES.","REVISIT A CLEARED WORLD FOR A NEW TIER.","HIGHER TIERS HAVE STRONGER ENEMIES.","START > EXTRAS SHOWS UNLOCK CONDITIONS."},
+    {"GAS AND CAVE-IN TIMERS WARN OF DANGER.","KEEP MOVING WHEN THE CEILING RUMBLES.","USE PROTECTIVE GEAR IN GAS POCKETS.","ELITE HUNTS TRACK THE REMAINING GOAL.","SPEED RUNS KEEP TIME ON REVISITED FLOORS.","FULL BAG? DROP OR SELL LOOT AT SHIP."},
+    {"PORT AND WORLD SHOW RANGE AND HEADING.","TURN TO AHEAD, THRUST, THEN BRAKE.","MATCH A FAST ROCK BEFORE LANDING.","L + A FIRES EVEN NEAR AN APPROACH.","MARKET SUGGESTS A REACHABLE NEXT SALE.","THE PRICE PREMIUM EXCLUDES FUEL COST."},
+    {"FOLLOW THE GOLD CROSS ON THE MINIMAP.","THE HUD SHOWS YOUR REQUIRED NEXT GATE.","A RED CROSS MEANS YOU MISSED A GATE.","TURN BACK AND PASS THE RED CHECKPOINT.","BRAKE BEFORE SHARP BENDS OR JUMPS.","EVERY LAP NEEDS ALL GATES IN ORDER."},
+    {"OPEN SHOP > QUEST BOARD AT YOUR SHIP.","USE L AND R TO BROWSE OTHER CONTRACTS.","PICK HUNTS, RESCUES OR DELIVERY JOBS.","CHECK THE TARGET WORLD AND FLOOR.","YOUR ACTIVE JOB STAYS UNTIL CLAIMED.","RETURN TO THE SHIP TO COLLECT YOUR PRIZE."}
+};
+static void field_guide(volatile u16 *pg){
+    int sel=0,top=0,dirty=1; wait_release();
+    while(1){
+        if(dirty){ dirty=0; panel(pg,12,20,216,136,"FIELD GUIDE");
+            if(sel<top)top=sel;if(sel>=top+FIELD_VISIBLE)top=sel-FIELD_VISIBLE+1;
+            for(int i=top;i<top+FIELD_VISIBLE&&i<NFIELD;i++){ int y=39+(i-top)*12;
+                if(i==sel) ui_sel(pg,18,y-2,204,11,U_SEL);
+                text(pg,24,y,field_title[i],i==sel?C_WHITE:C_GREY,1);
+            }
+            if(top>0)text(pg,218,39,"^",C_GOLD,1);
+            if(top+FIELD_VISIBLE<NFIELD)text(pg,218,123,"V",C_GOLD,1);
+            ui_lhint(pg,20,143,"UP/DOWN: SCROLL   A: READ   B: BACK",U_SOFT);
+        }
+        vsync(); read_keys();
+        if(HIT(K_B)){ wait_release(); return; }
+        if(HIT(K_UP)){ sel=(sel+NFIELD-1)%NFIELD; dirty=1; }
+        if(HIT(K_DOWN)){ sel=(sel+1)%NFIELD; dirty=1; }
+        if(HIT(K_A)){ card(pg,field_title[sel],field_lines[sel],6); dirty=1; }
+    }
+}
+static const u8 shop_tab_n[4]={3,5,5,5};
+static const u8 shop_tab_id[4][5]={{0,14,13,0,0},{1,15,2,3,4},{5,6,8,7,16},{9,12,10,11,17}};
 static const char *const shop_tab_nm[4]={"GO","SHOP","CARE","YOU"};
-static const char *const shop_nm[17]={"LAUNCH INTO SPACE","SUPPLIES","GEAR SHOP","SELL LOOT","QUEST BOARD","HEAL YOU AND BUDDY","IDENTIFY","TROPHY CASE","WORKBENCH","MIRROR","HANGAR","TALK TO BOLT","YOUR SHAPE","DUNGEON FORGE","KART CLUB","SPELL SHOP","MINING"};
-static const char *const shop_ds[17]={"TAKE OFF FOR THE NEXT STAR","CRUMBS, POTIONS, BERRIES, SEEDS AND WARPS","BUY GEAR FOR YOUR BITE, SHELL AND CHARM","SELL WHAT YOU ARE CARRYING FOR GOLD","TAKE A JOB FOR FAME, GOLD AND A PRIZE","FULL HEARTS AND MANA FOR YOU AND BUDDY","LEARN WHAT AN UNKNOWN BERRY OR SEED DOES","KEEP OR SCRAP YOUR BEST FINDS","UPGRADE GEAR WITH GOLD AND MINED GOODS","REMAKE YOUR LOOK","REDESIGN YOUR SHIP IN 3D","HE ALWAYS KNOWS WHAT TO DO NEXT","SWITCH BETWEEN THE SHAPES YOU HAVE BEEN","ENTER THE DUNGEON FORGE","RACE ANY TIME AND BUILD YOUR OWN TRACKS","BUY ATTACK, DEFENSE AND SUMMON SPELLS","SELL ORE, UPGRADE YOUR TOOL, SEE YOUR ORE BAG"};
+static const char *const shop_nm[18]={"LAUNCH INTO SPACE","SUPPLIES","GEAR SHOP","SELL LOOT","QUEST BOARD","HEAL YOU AND BUDDY","IDENTIFY","TROPHY CASE","WORKBENCH","MIRROR","HANGAR","TALK TO BOLT","YOUR SHAPE","DUNGEON FORGE","KART CLUB","SPELL SHOP","MINING","FIELD GUIDE"};
+static const char *const shop_ds[18]={"TAKE OFF FOR THE NEXT STAR","CRUMBS, POTIONS, BERRIES, SEEDS AND WARPS","BUY GEAR FOR YOUR BITE, SHELL AND CHARM","SELL WHAT YOU ARE CARRYING FOR GOLD","TAKE A JOB FOR FAME, GOLD AND A PRIZE","FULL HEARTS AND MANA FOR YOU AND BUDDY","LEARN WHAT AN UNKNOWN BERRY OR SEED DOES","KEEP OR SCRAP YOUR BEST FINDS","UPGRADE GEAR WITH GOLD AND MINED GOODS","REMAKE YOUR LOOK","REDESIGN YOUR SHIP IN 3D","HE ALWAYS KNOWS WHAT TO DO NEXT","SWITCH BETWEEN THE SHAPES YOU HAVE BEEN","ENTER THE DUNGEON FORGE","RACE ANY TIME AND BUILD YOUR OWN TRACKS","BUY ATTACK, DEFENSE AND SUMMON SPELLS","SELL ORE, UPGRADE YOUR TOOL, SEE YOUR ORE BAG","READ BOLT\'S PRACTICAL FIELD MANUAL"};
 // ---------------------------------------------------------------- THE MARKET: supplies, gear, selling and buyback in one stall
 // Four tabs (L/R). Every row has a picture card (icon, name, rarity, what it does, how it compares to what you wear, what your gold will be).
 // Safety nets: nothing valuable sells without a YES, big buys ask first, a mistake can be bought back, and a new stock of gear costs gold.
@@ -1556,6 +1732,7 @@ static int shop_menu_(void){   // returns 1 to fly on, 2 for autopilot
             if(HIT(K_START)){ sel=0; break; }
             if(HIT(K_A)){ sel=shop_tab_id[tab][row[tab]]; break; }
         }
+        if(sel==17){ field_guide(pg); box(pg,12,20,216,136); continue; }
         if(sel==15){ spell_shop(pg); continue; }
         if(sel==16){ mining_menu(pg); continue; }
         if(sel==14){ kart_req=1; in_menu--; wait_release(); return 0; }
@@ -1579,7 +1756,10 @@ static int shop_menu_(void){   // returns 1 to fly on, 2 for autopilot
                     int t = q_type<0 ? -q_type : q_type;
                     text(pg,20,40,q_name,C_WHITE,1);
                     scpy(b,"REWARD "); ncat(b,q_gold); scat(b,"G, "); ncat(b,q_fame); scat(b," FAME, A PRIZE"); text(pg,20,50,b,C_GOLD,1);
-                    if(q_type<0) ui_lhint(pg,20,70,"A: TAKE THIS QUEST   B: NOT NOW",C_CYAN);
+                    if(q_type<0){
+                        ui_lhint(pg,20,70,"A: TAKE THIS QUEST   B: NOT NOW",C_CYAN);
+                        ui_lhint(pg,20,81,"L/R: BROWSE OTHER JOBS",C_CYAN);
+                    }
                     else if(q_done) text(pg,20,70,"DONE! A: CLAIM YOUR REWARD",C_GREEN,1);
                     else { scpy(b,"IN PROGRESS"); if(q_counted(t)){ scat(b," "); ncat(b,q_have); scat(b,"/"); ncat(b,q_need); } text(pg,20,70,b,C_WHITE,1); ui_lhint(pg,20,80,"A: GIVE UP   B: BACK",C_CYAN); }
                     if(t==Q_RESCUE){ scpy(b,"EXTRA CAGES ON B"); ncat(b,q_floor); text(pg,20,99,b,C_CYAN,1); }
@@ -1593,16 +1773,18 @@ static int shop_menu_(void){   // returns 1 to fly on, 2 for autopilot
                     scpy(b,"YOUR FAME: "); ncat(b,fame); scat(b,"  "); scat(b,fame_rank()); text(pg,20,140,b,C_GOLD,1); }
                 vsync(); read_keys(); if(keys!=keys_old) dirty2=1;
                 if(HIT(K_B)){ if(q_type<0) q_type=Q_NONE; break; }
+                if(q_type<0 && (HIT(K_L)||HIT(K_R))){
+                    int t=quest_offer_next(-q_type,HIT(K_R)?1:-1,endless);
+                    make_quest_type(t); q_type=-q_type; dirty2=1; sfx(7); continue;
+                }
                 if(HIT(K_A)){
                     if(q_type<0){ q_type=-q_type; say("QUEST TAKEN"); save_game(); break; }
                     if(q_done){
-                        // Claim is atomic: never take the quest goods, gold/fame
-                        // and completion flag if its promised equipment cannot
-                        // fit. The player can sell, stash, then return safely.
-                        if(bag_n>=BAGMAX){ say("BAG FULL! MAKE ROOM FOR YOUR PRIZE"); dirty2=1; continue; }
+                        // Claim is atomic: a delivery can make its own prize space.
+                        if(!quest_prize_room()){ say("BAG FULL! MAKE ROOM FOR YOUR PRIZE"); dirty2=1; continue; }
                         Gear pz=roll_gear(rndi(3)==0?IT_CHARM:rndi(2)?IT_THORN:IT_SHELL, dlv()*3+clampi(level)+2, 30);
-                        if(!add_gear(pz)){ dirty2=1; continue; }
-                        quest_take(); gold=sadd(gold,q_gold); fame+=q_fame; q_type=Q_NONE;
+                        if(!quest_claim_prize(pz)){ dirty2=1; continue; }
+                        gold=sadd(gold,q_gold); fame+=q_fame; q_type=Q_NONE;
                         say("REWARD CLAIMED!"); sfx(6); save_game(); hud_now(); break;
                     }
                     if(confirm(pg,"ABANDON THIS QUEST?","ALL QUEST PROGRESS WILL BE LOST")){
