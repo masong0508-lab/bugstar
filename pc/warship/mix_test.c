@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 static int checks, fails;
 #define CHECK(c, ...) do{ checks++; if(!(c)){ fails++; if(fails<=30){ printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } }while(0)
 static WdDeck da, db;

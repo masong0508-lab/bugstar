@@ -228,6 +228,40 @@ static void land_colour(void){                                    // the colours
         for(int j=0;j<h;j++) for(int i=0;i<w;i++) cmap[((y+j)&HMASK)*HW+((x+i)&HMASK)]=c; } }
 }
 EW static s16 gen_acc[TW*TW] __attribute__((aligned(4)));                            // 32 KB of scratch for building a world (and, between worlds, for the kart races' tables: m7.inc)
+static void land_height_laws(u8 *lookup){
+    int terraces=WL(MW_TERRACES), spikes=WL(MW_SPIKES);
+    u8 *heights=hmap;
+    int count=TW*TW;
+    if(terraces){
+        // Octave generation has finished using the grid. Each possible height
+        // needs one division, even when it occurs in thousands of map cells.
+        heights=lookup;
+        count=256;
+        for(int i=0;i<count;i++) heights[i]=(u8)i;
+    }
+    if(spikes || wd.cls==PC_OBSIDIAN){
+        int threshold=175-(spikes?spikes:10)*2;
+        for(int i=0;i<count;i++){
+            int h=heights[i];
+            heights[i]=h>threshold ? 255 : h>threshold-30 ? (h-threshold+30)*8+15 : h/8;
+        }
+    }
+    if(terraces){
+        int step=6+terraces*2;
+        for(int i=0;i<count;i++)
+            heights[i]=(heights[i]/step)*step;
+    }
+    if(wd.cliffs){
+        for(int i=0;i<count;i++){
+            int h=heights[i];
+            if(h>120 && h<150) h=h<135 ? 120 : 150;
+            heights[i]=(u8)h;
+        }
+    }
+    if(terraces){
+        for(int i=0;i<TW*TW;i++) hmap[i]=lookup[hmap[i]];
+    }
+}
 static void gen_terrain(u32 seed){
     wseed=seed;
     s16 *acc=gen_acc; for(int i=0;i<TW*TW;i++) acc[i]=0;
@@ -265,9 +299,7 @@ static void gen_terrain(u32 seed){
     if(wd.cls==PC_INFERNO) for(int v=0;v<3;v++){ int cx=wr(TW), cy=wr(TW), r=10+wr(7);                                // VOLCANOES: a tall cone with a lava lake in its top
         for(int y=-r;y<=r;y++) for(int x=-r;x<=r;x++){ int d2=x*x+y*y; if(d2>r*r) continue; int i=((cy+y)&TMASK)*TW+((cx+x)&TMASK); int dist=isqrt((u32)d2), cone=255-dist*205/r;
             if(dist<=r/5) hmap[i]=(u8)(water_lv>10 ? water_lv-8 : 0); else if(cone>hmap[i]) hmap[i]=(u8)cone; } }
-    if(WL(MW_SPIKES) || wd.cls==PC_OBSIDIAN){ int th=175-(WL(MW_SPIKES)?WL(MW_SPIKES):10)*2; for(int i=0;i<TW*TW;i++){ int v=hmap[i]; hmap[i] = v>th ? 255 : v>th-30 ? (v-th+30)*8+15 : v/8; } }   // SPIKES: needles
-    if(WL(MW_TERRACES)){ int st=6+WL(MW_TERRACES)*2; for(int i=0;i<TW*TW;i++) hmap[i]=(hmap[i]/st)*st; }                                      // TERRACES: giant stairs
-    if(wd.cliffs) for(int i=0;i<TW*TW;i++){ int v=hmap[i]; if(v>120 && v<150) v = v<135 ? 120 : 150; hmap[i]=v; }   // a cliff line through the middle heights
+    land_height_laws(grid);
     city_flatten();
     // a flat landing field at the start
     for(int y=-5;y<=5;y++) for(int x=-6;x<=6;x++){ int i=((64+y)&TMASK)*TW+((64+x)&TMASK); int d=x*x+y*y; int t = d<12 ? 0 : d<36 ? (d-12)*256/24 : 256; hmap[i]=(hmap[i]*t + 100*(256-t))>>8; }

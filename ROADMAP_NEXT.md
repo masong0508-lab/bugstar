@@ -3,6 +3,19 @@
 This is the working roadmap after the big 1 Nov 2026 push. It covers all three versions: GBA (the original), GBC (the port) and PC (native, with the side game).
 The older `ROADMAP.md` is the mining roadmap and is still valid for the GBA. Read `pc/DEPTH_PLAN.md` for the side game and `pc/NATIVE_PLAN.md` for the window.
 
+## Terraced planet generation — 29 November 2026
+
+- GBA, PC and Android now compute the effect of terraces once for each of the
+  256 possible ground heights. GCC coverage measured 256 terrace evaluations
+  per 128×128 map, down from 16,384. The generator reuses the octave grid and
+  applies the result in one pass. Planets without terraces keep their direct
+  spike and cliff passes. Save layouts and memory allocations are unchanged.
+- The host regression checks all 2,704 legal spike/terrace/obsidian/cliff
+  combinations, then checks the complete ground, smoothed and colour maps and
+  final RNG for eight old-generator fixtures, including craters and volcanoes.
+  This measures generation work during landing. Device loading times and
+  gameplay frame rates have not been measured here.
+
 ## Crowded dungeon combat and movement reliability — 24 November 2026
 
 - Chain lightning, freezes and summon pulses now mark all 160 existing
