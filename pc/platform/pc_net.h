@@ -18,7 +18,7 @@ typedef struct PcNetShip {
 typedef struct PcNetSession {
     uintptr_t sock;
     uint32_t peer_addr;  /* IPv4 in network byte order */
-    uint32_t world;
+    uint32_t world, generation;
     uint32_t last_rx, last_send, last_hello;
     uint32_t combat_tick; /* advances ONLY while both Ready and actively flying */
     uint16_t peer_port, local_port;
@@ -70,7 +70,8 @@ int pc_mp_both_confirmed(void); /* Ready flags may show in paused lobby */
 int pc_mp_match_ready(void);
 int pc_mp_reconnecting(void);
 int pc_mp_space_ready(void); /* recent 3D flight pose exists for network lobby */
-int pc_mp_coop_complete(void);
+int pc_mp_coop_won(void);
+int pc_mp_coop_complete(void); /* result displayed on the game bitmap */
 void pc_mp_note_clear_draw(void); /* called only after the victory overlay is actually drawn */
 int pc_mp_coop_mode(void);
 int pc_mp_raider(uint32_t frame,PcCoop *out);

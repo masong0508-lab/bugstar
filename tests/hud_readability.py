@@ -5,6 +5,7 @@ This is a lightweight source contract, NOT a visual screenshot or gameplay
 substitute. The CI SDL two-player live test verifies actual rendering.
 """
 from pathlib import Path
+import re
 
 ship = Path("space.inc").read_text()
 coop = Path("pc/pc_multiplayer.inc").read_text()
@@ -30,6 +31,15 @@ for marker in [
     assert marker in coop, f"Game-view label or victory rendering missing: {marker}"
 for misleading in ('"P1 SH', '"DRONE %u H:', '"WAVE %u/3  CLEAR', '"LAN SPAR P1:'):
     assert misleading not in coop, f"Cryptic or misleading HUD label reappeared: {misleading}"
+# In the drone-only phase both notices render together above the panel.
+# Each glyph is 5 pixels tall at 1x. Keep both rows inside the 3D view.
+def text_row(label):
+    match = re.search(r"text\(pg,\d+,(\d+),"+label+r",\d+,1\);", coop)
+    assert match, f"Missing drone-only HUD text for {label}"
+    return int(match.group(1))
+
+goal_y, hint_y = text_row("goal"), text_row("hint")
+assert abs(goal_y-hint_y)>=6 and max(goal_y,hint_y)+5<=98, "drone HUD rows collide"
 assert '"DEFEAT RAIDER AND DRONE"' in coop
 assert '"DESTROY THE DRONE TO CLEAR WAVE"' in coop
 assert '"NEXT WAVE SOON"' in coop

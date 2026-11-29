@@ -84,4 +84,35 @@ for layout in compact portrait; do
     test -s "out/lan_menu/${layout}.png" || {
         echo "LAN menu: ${layout} screenshot missing";exit 1; }
 done
-echo "LAN SDL options: host, join, Ready, in-game guide, compact and portrait layouts PASS"
+# Exercise the paginated touch renderer and its input path in SDL touch preview.
+# At 320x480 it lays out a 28px header and 40px rows. Finger coordinates
+# are normalized to 0..1000 by the same SDL event hook used on Android.
+mkdir -p out/lan_menu/touch
+cat > out/lan_menu/touch.txt <<'EVENTS'
+80 nop
+0 finger down 1 500 350
+0 finger up 1 500 350
+0 dump
+0 finger down 1 500 517
+0 finger up 1 500 517
+0 dump
+0 finger down 1 500 683
+0 finger up 1 500 683
+0 dump
+0 shot out/lan_menu/touch-guide.png
+0 finger down 1 500 960
+0 finger up 1 500 960
+0 dump
+1 quit
+EVENTS
+env SDL_AUDIODRIVER=dummy BUGSTAR_LAN_BOOT=1 BUGSTAR_MENU=10 \
+    BUGSTAR_EVENTS=out/lan_menu/touch.txt \
+    timeout -k 3 30 "$GAME" --window --video-driver dummy --no-audio \
+    --no-vsync --touch --size 320 480 --data out/lan_menu/touch \
+    > out/lan_menu/touch.log 2>&1
+grep -Eq 'EV dump: menu=1 page=10 .*lan_role=1 .*lan_ready=0' out/lan_menu/touch.log
+grep -Eq 'EV dump: menu=1 page=10 .*lan_role=1 .*lan_ready=1' out/lan_menu/touch.log
+grep -Eq 'EV dump: menu=1 page=11 .*lan_role=1 .*lan_ready=1' out/lan_menu/touch.log
+grep 'EV dump:' out/lan_menu/touch.log | tail -1 | grep -Eq 'menu=1 page=10 .*lan_role=1 .*lan_ready=1'
+test -s out/lan_menu/touch-guide.png
+echo "LAN SDL options: host, join, Ready, in-game guide, compact, portrait and touch layouts PASS"

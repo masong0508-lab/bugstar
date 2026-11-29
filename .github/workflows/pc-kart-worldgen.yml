@@ -3,6 +3,64 @@ on:
   push:
     paths:
       - 'kart*.inc'
+      - 'm7.inc'
+      - 'recip.inc'
+      - 'space.inc'
+      - 'ore.inc'
+      - 'ship.inc'
+      - 'coil2.inc'
+      - 'assets.h'
+      - 'pc/pc_ships.inc'
+      - 'pc/shipr/**'
+      - 'pc/shipyard/**'
+      - 'tests/space_flight_runtime.py'
+      - 'tests/flight_dungeon_objectives_runtime.py'
+      - 'tests/navigation_market_runtime.py'
+      - 'tests/fleet_kart_items_runtime.py'
+      - 'tests/kart_progress_runtime.py'
+      - 'tests/space_content_speed_runtime.py'
+      - 'tests/ship_model_capacity_runtime.py'
+      - 'tests/space_native_beam_runtime.py'
+      - 'tests/space_native_present_runtime.py'
+      - 'pc/tests/native_space_lifetime.sh'
+      - 'game.inc'
+      - 'dungeon.inc'
+      - 'ui.inc'
+      - 'main.c'
+      - 'tests/quest_integrity_audit.py'
+      - 'tests/field_guide_delivery_runtime.py'
+      - 'tests/quest_runtime_host.py'
+      - 'tests/planet_landmark_runtime.py'
+      - 'tests/list_picker_runtime_host.py'
+      - 'tests/ui_text_bounds_runtime.py'
+      - 'tests/local_rewards_runtime.py'
+      - 'tests/planet_contract_ore_runtime.py'
+      - 'tests/mining_persistence_runtime.py'
+      - 'tests/life_sim_rewards_runtime.py'
+      - 'pc/sim/**'
+      - 'tests/story_progression_runtime.py'
+      - 'tests/story_journal_runtime.py'
+      - 'tests/colony_dungeon_wiring_audit.py'
+      - 'tests/dungeon_spawn_budget_runtime.py'
+      - 'tests/dungeon_combat_runtime.py'
+      - 'tests/ambient_story_runtime.py'
+      - 'tests/kart_world_save_runtime.py'
+      - 'tests/kart_object_pool_runtime.py'
+      - 'tests/kart_native_sprite_anchor_runtime.py'
+      - 'tests/shared_math_runtime_host.py'
+      - 'tests/rect_clip_runtime_host.py'
+      - 'tests/kart_steering_runtime.py'
+      - 'tests/kart_turn_cue_runtime.py'
+      - 'tests/kart_dma_clip_runtime.py'
+      - 'tests/kart_native_camera_runtime.py'
+      - 'tests/kart_native_inverse_runtime.py'
+      - 'tests/kart_native_sampler_runtime.py'
+      - 'tests/kart_native_filter_runtime.py'
+      - 'tests/kart_ground_depth_runtime.py'
+      - 'tests/kart_visual_capture_audit.py'
+      - 'tests/kart_fuzz_fade_runtime.py'
+      - 'tests/kart_dma_palette_runtime_host.py'
+      - 'ui.inc'
       - 'planet.inc'
       - 'town.inc'
       - 'pc/pc_kartnat*.inc'
@@ -24,13 +82,74 @@ on:
       - 'tests/space_native_projection_audit.py'
       - 'tests/space_station_depth_audit.py'
       - 'pc/pc_hw.c'
+      - 'pc/pc_hw.h'
       - 'pc/platform/pc_sdl.c'
       - 'pc/tests/speed_guard.sh'
+      - 'pc/tests/native_space_perf.sh'
       - 'pc/tests/kart.sh'
+      - 'pc/tests/kart_fuzz.inc'
       - '.github/workflows/pc-kart-worldgen.yml'
   pull_request:
     paths:
       - 'kart*.inc'
+      - 'm7.inc'
+      - 'recip.inc'
+      - 'space.inc'
+      - 'ore.inc'
+      - 'ship.inc'
+      - 'coil2.inc'
+      - 'assets.h'
+      - 'pc/pc_ships.inc'
+      - 'pc/shipr/**'
+      - 'pc/shipyard/**'
+      - 'tests/space_flight_runtime.py'
+      - 'tests/flight_dungeon_objectives_runtime.py'
+      - 'tests/navigation_market_runtime.py'
+      - 'tests/fleet_kart_items_runtime.py'
+      - 'tests/kart_progress_runtime.py'
+      - 'tests/space_content_speed_runtime.py'
+      - 'tests/ship_model_capacity_runtime.py'
+      - 'tests/space_native_beam_runtime.py'
+      - 'tests/space_native_present_runtime.py'
+      - 'pc/tests/native_space_lifetime.sh'
+      - 'game.inc'
+      - 'dungeon.inc'
+      - 'ui.inc'
+      - 'main.c'
+      - 'tests/quest_integrity_audit.py'
+      - 'tests/field_guide_delivery_runtime.py'
+      - 'tests/quest_runtime_host.py'
+      - 'tests/planet_landmark_runtime.py'
+      - 'tests/list_picker_runtime_host.py'
+      - 'tests/ui_text_bounds_runtime.py'
+      - 'tests/local_rewards_runtime.py'
+      - 'tests/planet_contract_ore_runtime.py'
+      - 'tests/mining_persistence_runtime.py'
+      - 'tests/life_sim_rewards_runtime.py'
+      - 'pc/sim/**'
+      - 'tests/story_progression_runtime.py'
+      - 'tests/story_journal_runtime.py'
+      - 'tests/colony_dungeon_wiring_audit.py'
+      - 'tests/dungeon_spawn_budget_runtime.py'
+      - 'tests/dungeon_combat_runtime.py'
+      - 'tests/ambient_story_runtime.py'
+      - 'tests/kart_world_save_runtime.py'
+      - 'tests/kart_object_pool_runtime.py'
+      - 'tests/kart_native_sprite_anchor_runtime.py'
+      - 'tests/shared_math_runtime_host.py'
+      - 'tests/rect_clip_runtime_host.py'
+      - 'tests/kart_steering_runtime.py'
+      - 'tests/kart_turn_cue_runtime.py'
+      - 'tests/kart_dma_clip_runtime.py'
+      - 'tests/kart_native_camera_runtime.py'
+      - 'tests/kart_native_inverse_runtime.py'
+      - 'tests/kart_native_sampler_runtime.py'
+      - 'tests/kart_native_filter_runtime.py'
+      - 'tests/kart_ground_depth_runtime.py'
+      - 'tests/kart_visual_capture_audit.py'
+      - 'tests/kart_fuzz_fade_runtime.py'
+      - 'tests/kart_dma_palette_runtime_host.py'
+      - 'ui.inc'
       - 'planet.inc'
       - 'town.inc'
       - 'pc/pc_kartnat*.inc'
@@ -52,9 +171,12 @@ on:
       - 'tests/space_native_projection_audit.py'
       - 'tests/space_station_depth_audit.py'
       - 'pc/pc_hw.c'
+      - 'pc/pc_hw.h'
       - 'pc/platform/pc_sdl.c'
       - 'pc/tests/speed_guard.sh'
+      - 'pc/tests/native_space_perf.sh'
       - 'pc/tests/kart.sh'
+      - 'pc/tests/kart_fuzz.inc'
       - '.github/workflows/pc-kart-worldgen.yml'
   workflow_dispatch:
 
@@ -66,8 +188,91 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install procedural asset generator requirements
         run: sudo apt-get update && sudo apt-get install -y python3-numpy python3-pil build-essential
+      - name: Check NPC, creator, ship-level text and planet HUD under ASan and UBSan
+        run: python3 tests/ui_text_bounds_runtime.py
+      - name: Exercise real Bolt story stages, hive guidance and saved Dawn finale
+        run: python3 tests/story_progression_runtime.py
+      - name: Verify toggleable QUEST story journal and spoiler-safe chapter progress
+        run: python3 tests/story_journal_runtime.py
+      - name: Verify cantina rumours, station characters, market facts and story pacing
+        run: python3 tests/ambient_story_runtime.py
+      - name: Validate distinct resident bounties and full-inventory rewards under ASan and UBSan
+        run: python3 tests/local_rewards_runtime.py
+      - name: Test selectable planetary work and mineral cache parity
+        run: python3 tests/planet_contract_ore_runtime.py
+      - name: Ore SRAM persistence and cap-safe crafting
+        run: python3 tests/mining_persistence_runtime.py
+      - name: Exercise mine expeditions, old saves and one-pass crew under UBSan
+        run: |
+          cc -std=gnu11 -O1 -fwrapv -Wall -Wextra -Wno-unused-parameter -Wno-misleading-indentation -Wno-format-truncation -fsanitize=undefined -fno-sanitize-recover=all pc/sim/mine_test.c pc/sim/mine.c pc/sim/sim_core.c pc/sim/colony.c pc/sim/god.c pc/sim/lv.c -o /tmp/bugstar-mine-ex && /tmp/bugstar-mine-ex
+      - name: Keep dungeon mine-rescue hooks and visible objectives wired
+        run: python3 tests/colony_dungeon_wiring_audit.py
+      - name: Verify reserved dungeon actors and exact elite goals under sanitizers
+        run: python3 tests/dungeon_spawn_budget_runtime.py
+      - name: Check crowd collision parity, all 160 spell slots and moving mine hazards
+        run: python3 tests/dungeon_combat_runtime.py
+      - name: Test colony calls, old-save migration and no duplicate payouts under UBSan
+        run: |
+          cc -std=gnu11 -O1 -fwrapv -Wall -Wextra -Wno-unused-parameter -Wno-misleading-indentation -Wno-format-truncation -fsanitize=undefined -fno-sanitize-recover=all pc/sim/colony_test.c pc/sim/mine.c pc/sim/sim_core.c pc/sim/colony.c pc/sim/god.c pc/sim/lv.c -o /tmp/bugstar-colony-calls && /tmp/bugstar-colony-calls
+      - name: Preserve PC life-sim friend gifts and mine rewards under ASan/UBSan
+        run: python3 tests/life_sim_rewards_runtime.py
+      - name: Exercise 50-slot menu scrolling and selection with UndefinedBehaviorSanitizer
+        run: python3 tests/list_picker_runtime_host.py
+      - name: Exercise Kart World saved settings and 18-driver navigation with UBSan
+        run: python3 tests/kart_world_save_runtime.py
+      - name: Keep shell, slime and track-editor objects reusable under UBSan
+        run: python3 tests/kart_object_pool_runtime.py
+      - name: Guard shared signed division against overflow and zero denominators
+        run: python3 tests/shared_math_runtime_host.py
+      - name: Detect off-screen shared rectangle VRAM writes under ASan and UBSan
+        run: python3 tests/rect_clip_runtime_host.py
+      - name: Test responsive kart steering, reverse, and stuck recovery under UBSan
+        run: python3 tests/kart_steering_runtime.py
+      - name: Test priority of first corner, S-bend warnings, and minimap heading
+        run: python3 tests/kart_turn_cue_runtime.py
+      - name: Check kart HUD DMA rectangles against visible framebuffer with ASan and UBSan
+        run: python3 tests/kart_dma_clip_runtime.py
+      - name: Check speed-aware native kart banking and limited hill displacement under UBSan
+        run: python3 tests/kart_native_camera_runtime.py
+      - name: Verify native hill projection and bottom-edge continuity under UBSan
+        run: python3 tests/kart_native_inverse_runtime.py
+      - name: Keep kart sprite parts and scenery attached to their ground contact
+        run: python3 tests/kart_native_sprite_anchor_runtime.py
+      - name: Verify native kart sampler keeps pixels identical on flat road textures
+        run: python3 tests/kart_native_sampler_runtime.py
+      - name: Verify continuous native texture filtering and centered sampling footprints
+        run: python3 tests/kart_native_filter_runtime.py
+      - name: Keep kart ground depth ordered through hills and the horizon
+        run: python3 tests/kart_ground_depth_runtime.py
+      - name: Confirm fuzz races match real fade-in and clear boot blackout
+        run: python3 tests/kart_fuzz_fade_runtime.py
+      - name: Verify kart HUD DMA palette words under UndefinedBehaviorSanitizer
+        run: python3 tests/kart_dma_palette_runtime_host.py
+      - name: Audit quest targets, world gates and guaranteed rewards
+        run: python3 tests/quest_integrity_audit.py
+      - name: Check field guide text and full-bag delivery exchange
+        run: python3 tests/field_guide_delivery_runtime.py
+      - name: Execute real quest pickup code with UndefinedBehaviorSanitizer
+        run: python3 tests/quest_runtime_host.py
+      - name: Check planetary landmark safety and street shading parity
+        run: python3 tests/planet_landmark_runtime.py
       - name: Exercise native 3D perspective and near-plane regression with UBSan
         run: python3 tests/space_native_projection_audit.py
+      - name: Validate new combat salvage and pixel-identical fast space rendering
+        run: python3 tests/space_content_speed_runtime.py
+      - name: Test space steering, braking and moving-asteroid landing control
+        run: |
+          python3 tests/space_flight_runtime.py
+          python3 tests/flight_dungeon_objectives_runtime.py
+          python3 tests/navigation_market_runtime.py
+          python3 tests/fleet_kart_items_runtime.py
+          python3 tests/kart_progress_runtime.py
+      - name: Keep assembled ship geometry inside the handheld model buffers
+        run: python3 tests/ship_model_capacity_runtime.py
+      - name: Keep native enemy beams attached to the visible player ship
+        run: python3 tests/space_native_beam_runtime.py
+      - name: Keep completed native space layers on the same display page
+        run: python3 tests/space_native_present_runtime.py
       - name: Guard space station 3D depth and shared geometry
         run: python3 tests/space_station_depth_audit.py
       - name: Compile and fuzz the multiplayer packet contract
@@ -82,6 +287,8 @@ jobs:
         run: cc -std=c99 -O1 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/pc_multiplayer_duel_test.c pc/platform/pc_duel.c -lm -o /tmp/bugstar-duel && /tmp/bugstar-duel
       - name: Build PC game without SDL dependency
         run: cd pc && PC_SDL=0 ./build.sh
+      - name: Exercise in-game mine menus, saved reload and side game OFF
+        run: cd pc && bash tests/sim_mine.sh
       - name: Fuzz kart races across random tracks
         run: cd pc && bash tests/kart.sh 8
       - name: Check kart races under AddressSanitizer
@@ -102,26 +309,42 @@ jobs:
       - name: Install build requirements and SDL2
         run: sudo apt-get update && sudo apt-get install -y python3-numpy python3-pil build-essential libsdl2-2.0-0
       - name: Build PC window with scripted kart fuzz
-        run: cd pc && PC_CFLAGS="-DTEST_KW -DTEST_KFUZZ=600" ./build.sh
+        run: cd pc && PC_CFLAGS="-DTEST_KW -DTEST_KFUZZ=1600" ./build.sh
       - name: Render real native kart frames in SDL dummy window
         run: |
           cd pc
           mkdir -p out
           : > out/empty.keys
-          SDL_AUDIODRIVER=dummy PC_V3D=1 PC_KNX=1 KFUZZ_RACES=1 timeout 120 \
+          printf 'shot 320\nshot 600\nshot 900\nshot 1200\n' > out/kart-visual.keys
+          SDL_AUDIODRIVER=dummy PC_NATIVE=2 PC_SCALE=4 PC_V3D=1 PC_KNX=1 KFUZZ_FIRST=2 KFUZZ_RACES=1 timeout 120 \
             ./bugstar_pc --window --video-driver dummy --no-audio --fast \
-            --size 960 640 --script out/empty.keys --sav out/kart-native-smoke.sav \
-            --auto-shot 320 out/kart-native-smoke.png --stop-after 324 \
+            --size 960 640 --script out/kart-visual.keys --out out/kart-native-visual --sav out/kart-native-smoke.sav \
+            --auto-shot 320 out/kart-native-smoke.png --stop-after 1204 \
             > out/kart-native-smoke.log 2>&1
           grep -q 'KFUZZ RENDER ENTRY' out/kart-native-smoke.log
           test -s out/kart-native-smoke.png
-          SDL_AUDIODRIVER=dummy PC_V3D=2 KFUZZ_RACES=1 timeout 120 \
+          SDL_AUDIODRIVER=dummy PC_SCALE=4 PC_V3D=2 KFUZZ_FIRST=2 KFUZZ_RACES=1 timeout 120 \
             ./bugstar_pc --window --video-driver dummy --no-audio --fast \
-            --size 960 640 --script out/empty.keys --sav out/kart-classic-smoke.sav \
-            --auto-shot 320 out/kart-classic-smoke.png --stop-after 324 \
+            --size 960 640 --script out/kart-visual.keys --out out/kart-classic-visual --sav out/kart-classic-smoke.sav \
+            --auto-shot 320 out/kart-classic-smoke.png --stop-after 1204 \
             > out/kart-classic-smoke.log 2>&1
           grep -q 'KFUZZ RENDER ENTRY' out/kart-classic-smoke.log
           test -s out/kart-classic-smoke.png
+          python3 ../tests/kart_visual_capture_audit.py out/kart-native-visual out/kart-classic-visual
+      - name: Benchmark native kart composition and verify single/multithread picture parity
+        run: |
+          cd pc
+          printf 'shot 320\n' > out/kart-bench.keys
+          for threads in 1 4; do
+            PC_NATIVE=2 PC_SCALE=4 PC_NBENCH=24 PC_THREADS="$threads" PC_V3D=1 PC_KNX=1 KFUZZ_RACES=1 timeout 120 \
+              ./bugstar_pc --headless --script out/kart-bench.keys \
+              --out "out/kart-bench-$threads" --sav "out/kart-bench-$threads.sav" --frames 324 \
+              > "out/kart-bench-$threads.log" 2>&1
+            grep 'native compose 960x640:' "out/kart-bench-$threads.log"
+            test -s "out/kart-bench-${threads}_000320.ppm"
+          done
+          cmp out/kart-bench-1_000320.ppm out/kart-bench-4_000320.ppm
+          echo 'Kart native picture parity (1 vs 4 render threads): PASS'
       - name: Upload native window screenshot and logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -132,6 +355,36 @@ jobs:
             pc/out/kart-native-smoke.log
             pc/out/kart-classic-smoke.png
             pc/out/kart-classic-smoke.log
+            pc/out/kart-native-visual_*.png
+            pc/out/kart-classic-visual_*.png
+            pc/out/kart-visual-report.json
+            pc/out/kart-bench-1.log
+            pc/out/kart-bench-4.log
+          if-no-files-found: ignore
+
+  pc-native-space:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL2 and native build requirements
+        run: sudo apt-get update && sudo apt-get install -y python3-numpy python3-pil build-essential libsdl2-2.0-0
+      - name: Build normal native-space PC game
+        run: cd pc && PC_OUT=bugstar_pc_space ./build.sh
+      - name: Check every space display phase, firing and menu transitions
+        run: cd pc && bash tests/native_space_lifetime.sh ./bugstar_pc_space
+      - name: Benchmark per-body planet shading and verify exact multi-thread visuals
+        run: cd pc && bash tests/native_space_perf.sh ./bugstar_pc_space
+      - name: Upload native 3D space frame timing and image parity logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pc-native-space-perf
+          path: |
+            pc/out/native_space/*.log
+            pc/out/native_space_lifetime/*.log
+            pc/out/native_space_lifetime/*.json
+            pc/out/native_space_lifetime/*.png
           if-no-files-found: ignore
 
   pc-speed-parity:
@@ -180,3 +433,4 @@ jobs:
           name: pc-speed-guard-logs
           path: pc/out/speed_guard/
           if-no-files-found: ignore
+

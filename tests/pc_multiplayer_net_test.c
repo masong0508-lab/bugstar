@@ -79,14 +79,14 @@ int main(void){
         struct sockaddr_in dst={0};
         dst.sin_family=AF_INET;dst.sin_port=htons(client.local_port);
         dst.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
-        old.type=BSNET_EVENT;old.tick=500;old.length=4;
+        old.generation=host.generation;old.type=BSNET_EVENT;old.tick=500;old.length=4;
         old.payload[0]=100;old.payload[1]=100;
-        int n=bsnet_pack(&old,wire,sizeof wire);assert(n==12);
+        int n=bsnet_pack(&old,wire,sizeof wire);assert(n==16);
         assert(sendto((int)host.sock,wire,(size_t)n,0,
                       (struct sockaddr*)&dst,sizeof dst)==n);
         old.type=BSNET_STATE;old.length=8;old.tick=500;
         old.payload[0]=0x71;old.payload[1]=0x02; /* stale x=10000 */
-        n=bsnet_pack(&old,wire,sizeof wire);assert(n==16);
+        n=bsnet_pack(&old,wire,sizeof wire);assert(n==20);
         assert(sendto((int)host.sock,wire,(size_t)n,0,
                       (struct sockaddr*)&dst,sizeof dst)==n);
         pcnet_step(&client,630,&bc);
@@ -127,10 +127,10 @@ int main(void){
         struct sockaddr_in dst={0};
         dst.sin_family=AF_INET;dst.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
         dst.sin_port=htons(client.local_port);
-        score.type=BSNET_EVENT;score.tick=900;score.length=4;
+        score.generation=host.generation;score.type=BSNET_EVENT;score.tick=900;score.length=4;
         score.payload[0]=100;score.payload[1]=100;
         score.payload[2]=1;score.payload[3]=1;
-        int n=bsnet_pack(&score,wire,sizeof wire);assert(n==12);
+        int n=bsnet_pack(&score,wire,sizeof wire);assert(n==16);
         assert(sendto((int)host.sock,wire,(size_t)n,0,
                       (struct sockaddr*)&dst,sizeof dst)==n);
         pcnet_step(&client,1000,&bc);

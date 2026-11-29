@@ -30,6 +30,11 @@ for file_name in sys.argv[1:]:
     # rectangle that would technically pass the plate-only checks.
     glyphs=sum(bright(x,y) for y in range(61,77) for x in range(56,185))
     assert glyphs>=90,(file_name,"mission title glyphs missing",glyphs)
+    # The green cockpit crosshair used to cut through the victory title.
+    for y in range(61,77):
+        for x in range(55,185):
+            r,g,b=p[x,y]
+            assert not (g>r and g>b),(file_name,"crosshair in victory title",x,y)
     # Drawing the plate must never replace the 3D world behind the mission.
     green=sum(1 for y in range(22,52) for x in range(85,150)
               if p[x,y][1]>p[x,y][0] and p[x,y][1]>p[x,y][2])

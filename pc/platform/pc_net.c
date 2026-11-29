@@ -2,6 +2,9 @@
  * This file must also compile in the Android NDK and Windows MinGW builds.
  * Internet exposure is intentionally unsupported until auth/rollback exists.
  */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "pc_net.h"
 #include "../../net/session.h"
 #include <string.h>
@@ -11,6 +14,7 @@
 # define WIN32_LEAN_AND_MEAN
 # include <winsock2.h>
 # include <ws2tcpip.h>
+# include <windows.h>
 typedef SOCKET NetSock;
 typedef int NetAddrLen; /* WinSock APIs take int* lengths, not POSIX socklen_t* */
 # define NET_INVALID INVALID_SOCKET
@@ -22,6 +26,7 @@ typedef int NetAddrLen; /* WinSock APIs take int* lengths, not POSIX socklen_t* 
 # include <arpa/inet.h>
 # include <unistd.h>
 # include <fcntl.h>
+# include <time.h>
 typedef int NetSock;
 typedef socklen_t NetAddrLen;
 # define NET_INVALID (-1)
@@ -38,6 +43,21 @@ static void net_free(PcNetSession *s){
 #ifdef _WIN32
     WSACleanup();
 #endif
+}
+/* Guest-owned generations are stable across HELLO retries. A new handshake
+ * uses a later generation even if the old BYE never reached the host. */
+static void net_new_generation(PcNetSession *s){
+    if(s->role!=2)return;
+#ifdef _WIN32
+    uint32_t now=(uint32_t)GetTickCount();
+#else
+    struct timespec ts={0};
+    clock_gettime(CLOCK_MONOTONIC,&ts);
+    uint32_t now=(uint32_t)ts.tv_sec*1000u+(uint32_t)(ts.tv_nsec/1000000);
+#endif
+    if(!now || (s->generation && (int32_t)(now-s->generation)<=0))
+        now=s->generation+1u;
+    s->generation=now?now:1u;
 }
 static int net_open(PcNetSession *s, int host, const char *ip, uint16_t port){
     struct sockaddr_in a;
@@ -74,6 +94,7 @@ static int net_open(PcNetSession *s, int host, const char *ip, uint16_t port){
         s->peer_port=htons(port);
     }
     s->role=(uint8_t)(host?1:2);
+    net_new_generation(s);
     s->local_ready=1; /* low-level transport tests and CLI opt in automatically */
     s->local_active=1; /* tests/CLI run; SDL lobby can suspend gameplay */
     pc_duel_reset(&s->duel);
@@ -106,8 +127,9 @@ int pcnet_match_ready(const PcNetSession *s){
            s->local_ready && s->peer_ready &&
            s->local_active && s->peer_active;
 }
-static void net_send(PcNetSession *s,const BsNetPacket *p){
+static void net_send(PcNetSession *s,BsNetPacket *p){
     uint8_t data[BSNET_MAX_FRAME];
+    p->generation=s->generation;
     int len=bsnet_pack(p,data,sizeof data);
     struct sockaddr_in dst;
     if(len<=0 || !s->peer_port || !s->peer_addr) return;
@@ -123,6 +145,7 @@ void pcnet_suspend(PcNetSession *s){
         BsNetPacket bye;memset(&bye,0,sizeof bye);bye.type=BSNET_BYE;
         net_send(s,&bye);
     }
+    net_new_generation(s);
     s->connected=0;s->received=0;s->peer_ready=0;s->ready_seen=0;
     s->local_ready=0;s->local_active=0;s->peer_active=0;
     s->event_seen=0;s->state_seen=0;s->input_seen=0;s->raider_seen=0;
@@ -238,6 +261,7 @@ void pcnet_step(PcNetSession *s,uint32_t frame,const PcNetShip *local){
     if(!s || !s->role || !local) return;
     if(!s->world_known || s->world!=local->world){
         int changed=s->world_known;
+        if(changed)net_new_generation(s);
         s->world_known=1;
         s->world=local->world;
         s->connected=0;s->received=0;s->event_seen=0;s->state_seen=0;
@@ -279,11 +303,18 @@ void pcnet_step(PcNetSession *s,uint32_t frame,const PcNetShip *local){
         if(s->role==1 && s->connected &&
            (peer.sin_addr.s_addr!=s->peer_addr ||
             peer.sin_port!=s->peer_port)) continue;
+        if(p.type!=BSNET_HELLO && p.generation!=s->generation)continue;
         if(p.type==BSNET_HELLO && s->role==1){
             uint32_t their_world=0;
             for(int k=0;k<4;k++)their_world|=(uint32_t)p.payload[k]<<(8*k);
             if(their_world!=s->world || p.payload[4]!=(s->coop?2:1))continue;
+            if(!p.generation)continue;
+            if(s->connected && p.generation!=s->generation){
+                if((int32_t)(p.generation-s->generation)<=0)continue;
+                s->connected=0;s->local_ready=0;s->reconnecting=1;
+            }
             if(!s->connected){
+                s->generation=p.generation;
                 s->peer_addr=peer.sin_addr.s_addr;s->peer_port=peer.sin_port;
                 s->connected=1;s->last_rx=frame;s->received=0;
                 s->event_seen=0;s->state_seen=0;s->raider_seen=0;
@@ -389,6 +420,7 @@ void pcnet_step(PcNetSession *s,uint32_t frame,const PcNetShip *local){
             s->last_raider_tick=p.tick;s->raider_seen=1;
             s->last_raider_rx=frame;s->last_rx=frame;
         }else if(p.type==BSNET_BYE && s->connected){
+            net_new_generation(s);
             s->connected=0;s->received=0;s->event_seen=0;s->state_seen=0;
             s->input_seen=0;s->last_ship_rx=0;
             s->peer_ready=0;s->peer_active=0;s->ready_seen=0;s->last_ready_tx=0;s->reconnecting=1;
@@ -398,6 +430,7 @@ void pcnet_step(PcNetSession *s,uint32_t frame,const PcNetShip *local){
         }
     }
     if(s->connected && frame-s->last_rx>NET_TIMEOUT_TICKS){
+        net_new_generation(s);
         s->connected=0;s->received=0;s->event_seen=0;s->state_seen=0;
         s->input_seen=0;s->last_ship_rx=0;
         s->peer_ready=0;s->peer_active=0;s->ready_seen=0;s->last_ready_tx=0;s->reconnecting=1;
@@ -505,7 +538,7 @@ int pc_mp_join(const char *ip,uint16_t port){
     return g_active;
 }
 void pc_mp_submit(const PcNetShip *local){
-    if(g_active && local){g_local=*local;g_submitted=1;}
+    if(local){g_local=*local;g_submitted=1;}
 }
 void pc_mp_frame(uint32_t frame){
     /* The opt-in trace distinguishes transport failure from a game scene
@@ -513,7 +546,7 @@ void pc_mp_frame(uint32_t frame){
     g_last_game_frame=frame;
     g_net_tick=frame+g_pause_ticks;
     if(g_active)pcnet_set_active(&g_peer,1);
-    if(g_active && g_submitted)g_last_space_frame=frame;
+    if(g_submitted)g_last_space_frame=frame;
     if(g_active && getenv("BUGSTAR_LAN_TRACE") && frame%300u==0u)
         fprintf(stderr,"lan: status frame %u role %u space %u world %u connected %u remote %u port %u\n",
                 (unsigned)frame,(unsigned)g_peer.role,
@@ -608,16 +641,16 @@ int pc_mp_space_ready(void){
     return g_active && g_last_space_frame &&
            g_last_game_frame-g_last_space_frame<=20u;
 }
-int pc_mp_coop_complete(void){
-    return g_clear_drawn && g_active && pcnet_match_ready(&g_peer) &&
+int pc_mp_coop_won(void){
+    return g_active && pcnet_match_ready(&g_peer) &&
            g_peer.coop && g_peer.coop_enemy.phase==4 &&
            g_peer.coop_enemy.completed &&
            (g_peer.role==1 || g_peer.raider_seen);
 }
+int pc_mp_coop_complete(void){
+    return g_clear_drawn && pc_mp_coop_won();
+}
 void pc_mp_note_clear_draw(void){
-    if(!g_active || !pcnet_match_ready(&g_peer) || !g_peer.coop ||
-       g_peer.coop_enemy.phase!=4 || !g_peer.coop_enemy.completed)
-        return;
     if(!g_clear_drawn && getenv("BUGSTAR_LAN_TRACE"))
         fprintf(stderr,"lan: victory overlay rendered role %u frame %u\n",
                 (unsigned)g_peer.role,(unsigned)g_last_space_frame);
@@ -633,6 +666,6 @@ int pc_mp_duel(uint8_t *host_hp,uint8_t *guest_hp,uint8_t *host_wins,uint8_t *gu
 }
 void pc_mp_close(void){
     if(g_active)pcnet_close(&g_peer);
-    g_active=0;g_submitted=0;g_last_space_frame=0;g_clear_drawn=0;
-    g_pause_ticks=0;g_net_tick=0;g_last_game_frame=0;g_lobby_resume_logged=0;
+    g_active=0;g_clear_drawn=0;
+    g_pause_ticks=0;g_net_tick=g_last_game_frame;g_lobby_resume_logged=0;
 }

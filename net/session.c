@@ -43,7 +43,8 @@ int bsnet_pack(const BsNetPacket *pkt, uint8_t *out, uint8_t capacity) {
     out[4] = (uint8_t)(pkt->tick & 255u);
     out[5] = (uint8_t)(pkt->tick >> 8);
     out[6] = pkt->length;
-    for (i = 0; i < pkt->length; i++) out[7 + i] = pkt->payload[i];
+    for (i = 0; i < 4; i++) out[7 + i] = (uint8_t)(pkt->generation >> (8*i));
+    for (i = 0; i < pkt->length; i++) out[BSNET_HEADER_BYTES + i] = pkt->payload[i];
     out[count - 1] = bsnet_crc8(out, (uint8_t)(count - 1));
     return count;
 }
@@ -66,7 +67,9 @@ int bsnet_unpack(BsNetPacket *out, const uint8_t *data, uint8_t count) {
     next.sequence = data[3];
     next.tick = (uint16_t)((uint16_t)data[4] | ((uint16_t)data[5] << 8));
     next.length = data[6];
-    for (i = 0; i < next.length; i++) next.payload[i] = data[7 + i];
+    next.generation = 0;
+    for (i = 0; i < 4; i++) next.generation |= (uint32_t)data[7 + i] << (8*i);
+    for (i = 0; i < next.length; i++) next.payload[i] = data[BSNET_HEADER_BYTES + i];
     for (; i < BSNET_MAX_PAYLOAD; i++) next.payload[i] = 0;
     *out = next; /* single successful commit: invalid data cannot poison state */
     return 0;

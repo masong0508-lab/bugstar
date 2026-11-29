@@ -18,9 +18,9 @@ static void pc_mp_arrive(void){
 }
 static void pc_mp_space_draw(volatile unsigned short *pg){
 #ifdef PC_SDL
-    /* Zero multiplayer work in ordinary single-player flight; never overlay
-     * a network sparring ship during cinematic or beast-interior scenes. */
-    if(!pc_mp_role() || in_lair || FILM) return;
+    /* A first Create/Join happens inside the paused menu. Keep the latest
+     * real flight pose so that action can connect before either game resumes. */
+    if(in_lair || FILM)return;
     /* Test-only stationary tracking pilot: exercises real SDL, laser input,
      * three enemy waves and independent UDP sockets without game cheats
      * or campaign mutations. Normal gameplay has zero autopilot work. */
@@ -38,13 +38,12 @@ static void pc_mp_space_draw(volatile unsigned short *pg){
           }
       }
     }
-    /* Draw the mission result last, above the partner ship model. */
-    int result_banner=0;
     PcNetShip mine,other;
     mine.x=shx; mine.y=shy; mine.z=shz;
     mine.world=sys_id(cur_sys); mine.yaw=(unsigned short)(yaw&1023);
     mine.pitch=(short)pitch;
     pc_mp_submit(&mine);
+    if(!pc_mp_role())return;
     /* Visual-only smoothing: positions arrive around 20 Hz, draw at ~60 Hz.
      * A large movement is a teleport/reconnect: snap rather than fly through
      * intervening planets. No changes to local movement or hit authority.
@@ -150,8 +149,6 @@ static void pc_mp_space_draw(volatile unsigned short *pg){
                     line2(pg,ex,ey,tx,ty,ci);
                     if(pc_sn.w && pc_sn.msk)so_line(ex,ey,tx,ty,ci);
                 }
-                text(pg,5,103,raider.charge_target
-                     ?"RAIDER LOCK P2 - DODGE!":"RAIDER LOCK P1 - DODGE!",53,1);
             }
             /* The enemy's short real 3D laser is owned and approved by
              * the host. Render the same beam in either player's camera. */
@@ -221,6 +218,11 @@ static void pc_mp_space_draw(volatile unsigned short *pg){
                     raider.wing_hp?"DEFEAT RAIDER AND DRONE":
                     "DEFEAT THE RAIDER";
                 text(pg,6,89,goal,54,1);
+            }else if(raider.phase==1 && raider.charge){
+                snprintf(hud,sizeof hud,"%s LOCK P%u - DODGE!",
+                         raider.charge_source?"DRONE":"RAIDER",
+                         (unsigned)raider.charge_target+1u);
+                text(pg,6,89,hud,53,1);
             }
             if(raider.phase==1 && !raider.hp && raider.wing_hp){
                 s32 dx=raider.wing_x-shx,dy=raider.wing_y-shy,
@@ -230,7 +232,7 @@ static void pc_mp_space_draw(volatile unsigned short *pg){
                 const char *hint=side>250?"DRONE RIGHT - TURN RIGHT":
                                  side< -250?"DRONE LEFT - TURN LEFT":
                                  "DRONE AHEAD - FIRE!";
-                text(pg,10,90,hint,53,1);
+                text(pg,6,80,hint,53,1);
             }
             if(raider.phase==2){
                 text(pg,65,77,"WAVE CLEARED!",54,2);
@@ -240,7 +242,6 @@ static void pc_mp_space_draw(volatile unsigned short *pg){
                 text(pg,61,73,"MISSION FAILED",53,2);
                 text(pg,72,91,"RESTARTING SOON",50,1);
             }
-            if(raider.phase==4)result_banner=1;
         }else text(pg,4,112,"LOADING SHARED MISSION...",50,1);
     }else if(!pc_mp_coop_mode() && pc_mp_match_ready()){
         uint8_t hh,gh,wh,wg;
@@ -309,21 +310,24 @@ static void pc_mp_space_draw(volatile unsigned short *pg){
             text(pg,sx+5,sy_-6,pc_mp_role()==1?"P2":"P1",50,1);
       }
     }
-    if(result_banner){
-        /* Overlay AFTER all 3D ships and labels. A solid high-contrast
-         * plate keeps the planet's detailed scene visible around it, but
-         * prevents wireframes/pilot labels from cutting through the title.
-         * Static rect/text only; zero allocations or sprite resources. */
-        rect(pg,47,55,146,42,0);
-        rect(pg,47,55,146,2,54);
-        rect(pg,47,95,146,2,54);
-        rect(pg,47,55,2,42,55);
-        rect(pg,191,55,2,42,55);
-        text(pg,55,61,"MISSION COMPLETE",54,2);
-        text(pg,87,80,"BOTH PILOTS WIN!",50,1);
-        text(pg,78,88,"NEXT MATCH SOON",55,1);
-        pc_mp_note_clear_draw();
-    }
+#else
+    (void)pg;
+#endif
+}
+/* The crosshair, chase ship and native cockpit are drawn after the LAN ships.
+ * Paint the results plate only after the entire space view has finished. */
+static void pc_mp_victory_draw(volatile unsigned short *pg){
+#ifdef PC_SDL
+    if(in_lair || !pc_mp_coop_won())return;
+    rect(pg,47,55,146,42,0);
+    rect(pg,47,55,146,2,54);
+    rect(pg,47,95,146,2,54);
+    rect(pg,47,55,2,42,55);
+    rect(pg,191,55,2,42,55);
+    text(pg,55,61,"MISSION COMPLETE",54,2);
+    text(pg,87,80,"BOTH PILOTS WIN!",50,1);
+    text(pg,78,88,"NEXT MATCH SOON",55,1);
+    pc_mp_note_clear_draw();
 #else
     (void)pg;
 #endif

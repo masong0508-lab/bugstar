@@ -136,7 +136,7 @@ echo '#include "../pc_snative.inc"' >> main.c
 # --- opt-in LAN space-presence prototype, PC/Android only. No GBA source edits.
 # Keep the isolated renderer in the generated main.c where space globals and
 # wire() projection are visible; the socket transport lives in platform/.
-sed -i '1i static void pc_mp_space_draw(volatile unsigned short *pg), pc_mp_arrive(void);' main.c
+sed -i '1i static void pc_mp_space_draw(volatile unsigned short *pg), pc_mp_victory_draw(volatile unsigned short *pg), pc_mp_arrive(void);' main.c
 # The original game picks its spawn first; the joined LAN player receives
 # a small visible offset before basis() so aiming and camera agree.
 sed -i 's|^    else { shx=0; shy=0; shz=-(PR\*5); yaw=0; pitch=0; speed=20; }$|&\n    pc_mp_arrive();|' space.inc
@@ -165,8 +165,31 @@ sed -i 's|if(!kart_glow() \&\& !kloop_on \&\& slot<120){ shadow_oam\[slot\].a0=(
 sed -i 's|^\(        \)s32 sc=8+m\*4; |\1s32 sc=8+m*4; if(kr_mode==1 \&\& ((o->kind>=O_PLANT \&\& o->kind<=O_FLOWER) \|\| o->kind==O_FOSSIL \|\| o->kind==O_TUFT)){ extern void pc_kn_obj(int,int,int,int); pc_kn_obj(sx,sy,w_of[o->kind],(int)sc); }  |' planet.inc
 grep -q 'pc_kn_obj' planet.inc || { echo "build.sh: pc_kn_obj hook anchor not found in planet.inc"; exit 1; }
 echo '#include "../pc_kartnat.inc"' >> main.c
-# --- the side game (pc/sim, DEPTH_PLAN): hooks into the copies in pc/gen, never the repo root. Each hook must find its anchor exactly once or the build fails.
+# Hooks only edit the copies in pc/gen. Every anchor must occur exactly once.
 H() { python3 ../sim/hook.py "$@"; }
+# --- native space publication (tested from these exact guarded hooks)
+# All native space buffers and the bitmap must name the same completed frame
+# when vsync presents it. CLASSIC keeps the game's original post-vsync flip.
+H main.c '#include "pc_hw.h"' $'\nstatic void pc_sn_frame_begin(void), pc_sn_frame_end(volatile unsigned short *pg), pc_sn_publish(int page);' after
+H space.inc 'static int space_frame(void){' ' pc_sn_frame_begin();' after
+H space.inc 'if(FILM){ if(space_msg_t) space_msg_t--; return 0; }' 'if(FILM){ if(space_msg_t) space_msg_t--; pc_sn_frame_end(pg); return 0; }'
+H space.inc $'    else if(!space_msg_t && !(frames&64)) text(pg,64,4,"SELECT: GALAXY MAP",56,1);\n    return 0;' $'    else if(!space_msg_t && !(frames&64)) text(pg,64,4,"SELECT: GALAXY MAP",56,1);\n    pc_sn_frame_end(pg); return 0;'
+H main.c '            if(r==0) coil_fx_post((volatile u16*)(0x06000000 + (page_back?0xA000:0))); else coil_fx_end();' ' pc_sn_publish(page_back);' after
+H main.c '{ keys=keys_old=0; int r=space_frame(); (void)r; coil_fx_end(); vsync();' '{ keys=keys_old=0; int r=space_frame(); (void)r; coil_fx_end(); pc_sn_publish(page_back); vsync();'
+H coil2.inc $'            vsync(); REG_DISPCNT = (REG_DISPCNT & ~(1<<4)) | (page_back?(1<<4):0); page_back^=1;\n            ok++; }' $'            pc_sn_publish(page_back); vsync(); REG_DISPCNT = (REG_DISPCNT & ~(1<<4)) | (page_back?(1<<4):0); page_back^=1;\n            ok++; }'
+# --- end native space publication
+# Cover the world-space crosshair and laser effects with the LAN result plate.
+H space.inc '    pc_sn_frame_end(pg); return 0;' '    pc_mp_victory_draw(pg); pc_sn_frame_end(pg); return 0;'
+# All parts of a native kart share its ground contact, including while jumping.
+# Build pending anchors with shadow OAM; publish only when the real OAM is
+# flushed, because vsync can display the previous sprites in between.
+H main.c 'static void oam_hide_all(void){' ' pc_kn_sprites_clear();' after
+H main.c 'o[i*4+2]=shadow_oam[i].a2; } }' 'o[i*4+2]=shadow_oam[i].a2; } pc_kn_sprites_flush(); }'
+H main.c '#include "pc_hw.h"' $'\nstatic int pc_kn_draw_rival(int, void *, int, int, int, int);' after
+H planet.inc 'slot=kart_draw_me(slot,bug_sy);' '{ int first=slot; slot=kart_draw_me(slot,bug_sy); pc_kn_sprites(first,slot,120,bug_sy); }'
+H planet.inc 'slot=kart_draw_obj(slot,o,sx,sy,m,f);' 'slot=pc_kn_draw_rival(slot,o,sx,sy,m,f);'
+H planet.inc 'shadow_oam[slot].a2 = tl | (pb<<12);' ' if(kr_mode) pc_kn_sprites(slot,slot+1,sx,sy);' after
+# --- the side game (pc/sim, DEPTH_PLAN)
 # A test-only shortcut: LAN integration smoke launches directly after the
 # normal world setup, without consuming minutes on the opening Bolt story.
 # Without this opt-in environment flag, every intro frame is unchanged.
@@ -204,24 +227,24 @@ H game.inc 'while(level<LEVEL_CAP && xp>=xp_next() && ups<64){' 'while(!sim_big_
 H ui.inc 'scpy(b,"LEVEL "); ncat(b,level); scat(b,"   BUGS FREED ");' 'scpy(b,"LEVEL "); sim_ncat_level(b); scat(b,"   BUGS FREED ");'
 H ui.inc 'char lv[12]="LV "; ncat(lv,level);' 'char lv[16]="LV "; sim_ncat_level(lv);'
 H ui.inc 'vbar(pg,30,75,90,xp,xp_next(),C_GOLD,"XP")' 'vbar(pg,30,75,90,sim_xpv(xp),sim_xpm(xp_next()),C_GOLD,"XP")'
-H ui.inc 'static const u8 shop_tab_n[4]={3,5,5,4};' 'static u8 shop_tab_n[4]={3,5,5,4};'
-H ui.inc 'shop_tab_id[4][5]={{0,14,13,0,0},' 'shop_tab_id[4][5]={{0,14,13,17,18},'
-H ui.inc 'static const char *const shop_nm[17]={' 'static const char *const shop_nm[19]={'
-H ui.inc '"KART CLUB","SPELL SHOP","MINING"};' '"KART CLUB","SPELL SHOP","MINING","COLONY","MISSIONS"};'
-H ui.inc 'static const char *const shop_ds[17]={' 'static const char *const shop_ds[19]={'
-H ui.inc '"SELL ORE, UPGRADE YOUR TOOL, SEE YOUR ORE BAG"};' '"SELL ORE, UPGRADE YOUR TOOL, SEE YOUR ORE BAG","YOUR SETTLERS: SEE THEM AND TAKE WHAT THEY MADE","WARSHIP JOBS: BOARD AND JOURNAL"};'
+H ui.inc 'static const u8 shop_tab_n[4]={3,5,5,5};' 'static u8 shop_tab_n[4]={3,5,5,5};'
+H ui.inc 'shop_tab_id[4][5]={{0,14,13,0,0},' 'shop_tab_id[4][5]={{0,14,13,18,19},'
+H ui.inc 'static const char *const shop_nm[18]={' 'static const char *const shop_nm[20]={'
+H ui.inc '"KART CLUB","SPELL SHOP","MINING","FIELD GUIDE"};' '"KART CLUB","SPELL SHOP","MINING","FIELD GUIDE","COLONY","MISSIONS"};'
+H ui.inc 'static const char *const shop_ds[18]={' 'static const char *const shop_ds[20]={'
+H ui.inc 'S PRACTICAL FIELD MANUAL"};' 'S PRACTICAL FIELD MANUAL","YOUR SETTLERS: SEE THEM AND TAKE WHAT THEY MADE","WARSHIP JOBS: BOARD AND JOURNAL"};'
 # --- patch 15: colony calls in the dungeon (the colony's trouble picks a floor's goal; the floor event code does the rest)
 H dungeon.inc 'fl_ev=FE_NONE; fl_need=fl_have=0; fl_bonus=100; fl_done=0;' ' sim_dn_reset();' after
 H dungeon.inc '(rndi(100)<65 || cur_rock==5 || (ddna.on && ddna.haz))){' '(rndi(100)<65 || cur_rock==5 || (ddna.on && ddna.haz) || sim_dn_call())){'
 H dungeon.inc '        switch(fl_ev){' '        sim_dn_pick(); switch(fl_ev){'
 H dungeon.inc '    if(endless && cur_moon && !mboss){ char mb[40];' '    sim_dn_mark(); if(endless && cur_moon && !mboss){ char mb[40];'
-H dungeon.inc 'fl_done=1; int g=200+dlv()*40+depth_no*10;' 'fl_done=1; sim_dn_done(FE_ELITE); int g=200+dlv()*40+depth_no*10;'
+H dungeon.inc 'say(b); msg_timer=50; sfx(6); }' 'say(b); msg_timer=50; sfx(6); sim_dn_done(FE_ELITE); }'
 H dungeon.inc 'static void fl_leave(void){' 'static void fl_leave(void){ sim_dn_leave();'
 H dungeon.inc 'static void fl_draw(volatile u16 *pg){' ' sim_dn_draw(pg);' after
 H main.c 'dob[i].alive=0; free_bug(dob[i].sub); break;' '{ int cc_=dob[i].champ==3; dob[i].alive=0; free_bug(dob[i].sub); if(cc_) sim_dn_done(FE_QUIET); } break;'
 H main.c 'dob[near_cage].alive=0; free_bug(dob[near_cage].sub);' '{ int cc_=dob[near_cage].champ==3; dob[near_cage].alive=0; free_bug(dob[near_cage].sub); if(cc_) sim_dn_done(FE_QUIET); }'
 H ui.inc 'in_menu++; menu_msg[0]=0; ship_build_model();' 'in_menu++; menu_msg[0]=0; ship_build_model(); sim_ship_tabs();'
-H ui.inc 'if(sel==15){ spell_shop(pg); continue; }' 'if(sel==17){ sim_ship_colony(pg); continue; } if(sel==15){ spell_shop(pg); continue; }'
+H ui.inc 'if(sel==15){ spell_shop(pg); continue; }' 'if(sel==18){ sim_ship_colony(pg); continue; } if(sel==15){ spell_shop(pg); continue; }'
 # --- the PC SHIP EDITOR (pc/shipyard): the hangar opens it, and your design gives the ship's numbers (no design file for the slot = the game's own numbers)
 for f in armour top_speed turn damp gun hold_bonus fuel_bonus accel16; do H ship.inc "static int ship_$f(void){" "static int ship_${f}_g(void){"; done
 H ship.inc '#define SV_MAX 128' $'static int pc_sy_stat(int k, int v);\nstatic int ship_armour(void){ return pc_sy_stat(0, ship_armour_g()); } static int ship_top_speed(void){ return pc_sy_stat(1, ship_top_speed_g()); } static int ship_turn(void){ return pc_sy_stat(2, ship_turn_g()); } static int ship_damp(void){ return pc_sy_stat(3, ship_damp_g()); }\nstatic int ship_gun(void){ return pc_sy_stat(4, ship_gun_g()); } static int ship_hold_bonus(void){ return pc_sy_stat(5, ship_hold_bonus_g()); } static int ship_fuel_bonus(void){ return pc_sy_stat(6, ship_fuel_bonus_g()); } static int ship_accel16(void){ return pc_sy_stat(7, ship_accel16_g()); }\n#define SV_MAX 128'
@@ -252,7 +275,7 @@ H save.inc 'pc_laws_slot_load(cur_slot);' ' pc_ws_slot_load(cur_slot);' after
 H save.inc 'sram_write(slot_base(cur_slot), s, sizeof(Save)); pc_laws_slot_save(cur_slot);' ' pc_ws_slot_save(cur_slot);' after
 H main.c 'pc_laws_slot_new(s2);' ' pc_ws_slot_new(s2);' after
 H ui.inc 'static const u8 shop_tab_id[4][5]' 'static u8 shop_tab_id[4][5]'
-H ui.inc 'if(sel==16){ mining_menu(pg); continue; }' 'if(sel==18){ pc_ms_board(pg,0); box(pg,12,20,216,136); continue; } if(sel==16){ mining_menu(pg); continue; }'
+H ui.inc 'if(sel==16){ mining_menu(pg); continue; }' 'if(sel==19){ pc_ms_board(pg,0); box(pg,12,20,216,136); continue; } if(sel==16){ mining_menu(pg); continue; }'
 H space.inc 'if(HIT(K_START) || (tab==1 && HIT(K_A) && sel==10)) break;' 'if(HIT(K_SEL)){ pc_ms_board(pg,1); dirty=1; wait_release(); continue; } if(HIT(K_START) || (tab==1 && HIT(K_A) && sel==10)) break;'
 H space.inc '"A: BUY  L/R: MARKET  START: LEAVE"' '"A: BUY  L/R: MARKET  SEL: MISSIONS  START: LEAVE"'
 H space.inc 'for(int i=0;i<NSYS;i++) if(has_base(i) && (i<6 ? i<zones_open : ant_king)){ int x=sys[i].x, y=sys[i].y; rect(pg,x-3,y-3,2,2,C_RED);' 'pc_ms_map(pg); for(int i=0;i<NSYS;i++) if(has_base(i) && (i<6 ? i<zones_open : ant_king)){ int x=sys[i].x, y=sys[i].y; rect(pg,x-3,y-3,2,2,C_RED);'

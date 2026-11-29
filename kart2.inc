@@ -33,7 +33,13 @@ typedef struct { Fav at; u8 n, laps, riv, cls, flags, surf, medal, shape; u16 be
 _Static_assert(sizeof(KRec)==128, "a saved track is 128 bytes");
 _Static_assert(0x7000+30*128 <= SET_OFF && 0x6010+20*128 <= FG_OFF && FAV_HDR+4 <= 0x6010, "your tracks must fit in the spare cartridge memory");
 static int krec_off(int i){ return i<30 ? 0x7000+i*128 : 0x6010+(i-30)*128; }
-static int krec_get(int i, KRec *r){ sram_read(krec_off(i),r,128); if(!((r->at.used&0xE0)==0xA0 && r->sum==fnv(r,124))) return 0; r->at.used^=0xA5; return 1; }   // (on the cartridge 'used' is 0xA5 ^ the universe's table number, so old tracks, in universe 0-2^32, still read)
+static int krec_get(int i, KRec *r){ sram_read(krec_off(i),r,128); if(!((r->at.used&0xE0)==0xA0 && r->sum==fnv(r,124))) return 0;
+    // A checksum-valid old or damaged record is not necessarily a playable circuit.
+    // Reject impossible settings BEFORE path generation or indexing the gates.
+    if(r->n<4 || r->n>KG_MAX || r->laps>9 || r->riv>7 || r->cls>4 || r->surf>=6) return 0;
+    // Track lists display this directly; do not trust a saved name's terminator.
+    r->name[sizeof r->name-1]=0;
+    r->at.used^=0xA5; return 1; }   // (on the cartridge 'used' is 0xA5 ^ the universe's table number, so old tracks, in universe 0-2^32, still read)
 static void krec_put(int i, KRec *r){ KRec t=*r; if(t.at.used>UT_N) t.at.used=0; t.at.used^=0xA5; t.at.chk=fav_chk(&t.at); t.sum=fnv(&t,124); sram_write(krec_off(i),&t,128); }
 static int uni_alloc(const u32 *u){                                    // the table number for universe u (adds it if new); -1 if the 31 slots are all in use by favourites and tracks
     int k=ut_find(u); if(k>=0) return k; ut_ensure();
@@ -101,15 +107,16 @@ static void kart_results(void){
     static const u8 cpts[NRC]={15,12,10,8,7,6,5,4,3,2,1,0};
     int prize=0, medal=0; char l1[64], l2[64];
     int base=(30+dlv()*6)*(k_cls==0?100:k_cls==1?160:k_cls==2?240:350)/100;
-    if(nrc>1){ kst_races++; if(me==1) kst_wins++; if(me<=3) kst_pods++;
+    if(nrc>1){ kst_races++; if(me==1&&!rc[0].out) kst_wins++; if(me<=3&&!rc[0].out) kst_pods++;
         if(k_type!=1){ static const u8 pc[NRC]={100,60,40,20,5,5,5,5,3,3,3,3}; prize=base*pc[me-1]/100; }
         if(k_type==1) for(int i=0;i<nrc;i++) rc[ord[i]].pts+=cpts[i];
         if(me==1 && pq_type==8 && !pq_done){ kart_won=1; job_tick(); }
         if(kst_wins>=10) kown[KP_TOP]|=1u<<15; }
     else { int t=rc[0].ftime, par=k_par(); medal = t<=par ? 3 : t<=par*112/100 ? 2 : t<=par*130/100 ? 1 : 0; if(medal==3) kst_tt++; prize = medal ? base*medal/3 : 0; }
-    if(rc[0].fin && k_type!=3){ if(k_rec>=0){ KRec r; if(krec_get(k_rec,&r)){ if(!r.best || rc[0].ftime<r.best) r.best=rc[0].ftime; if(medal>r.medal) r.medal=(u8)medal; r.runs++; krec_put(k_rec,&r); } }
+    if(kart_record_eligible(rc[0].fin,rc[0].out,k_type,rc[0].ftime)){ if(k_rec>=0){ KRec r; if(krec_get(k_rec,&r)){ if(!r.best || rc[0].ftime<r.best) r.best=rc[0].ftime; if(medal>r.medal) r.medal=(u8)medal; r.runs++; krec_put(k_rec,&r); } }
         else if(k_trk>=0) kbest_set(k_trk, rc[0].ftime, medal); }
-    gold+=prize; fame+=me==1?6:me<=3?2:0;
+    if(rc[0].out&&k_type!=6)prize=0;
+    gold+=prize; if(!rc[0].out)fame+=me==1?6:me<=3?2:0;
     // the card
     box(pg,8,20,224,132); rect(pg,9,21,222,12,6);
     { char t[40]; scpy(t,k_type==1?"CUP RACE ":"RESULTS: "); if(k_type==1){ ncat(t,k_cup_i+1); scat(t," OF 4: "); } scat(t,kt.name); ctext(pg,120,24,t,C_GOLD); }
@@ -117,7 +124,7 @@ static void kart_results(void){
         scpy(t,kplace_s(i+1)); text(pg,16,y,t,i==0?C_GOLD:C_GREY,1);
         scpy(t, ord[i]==0 ? "YOU" : k->name); t[19]=0; text(pg,36,y,t,c,1);
         if(ord[i] && (k->being==KB_CRIT0||k->being==KB_CRIT1)) scpy(t,"CREATURE"); else scpy(t, ord[i]==0 ? (form==FORM_HUMAN?"HUMANOID":form==FORM_CREATURE?"CREATURE":"BUG") : kbeing_kind[k->being]); text(pg,120,y,t,C_DGREY,1);
-        if(k->fin) kfmt_time(t,k->ftime); else { int sc=kscore(ord[i]), tot=(kt.laps+1)*knp; if(sc>knp/4 && nrc>1){ int est=k_clock+(int)((s32)(tot-sc)*k_clock/(sc>1?sc:1)); kfmt_time(t,est); } else scpy(t,"--"); } text(pg,172,y,t,c,1);   // the ones still going: about when they will finish
+        if(k->fin) kfmt_time(t,k->ftime); else if(k->out)scpy(t,k_type==6?"OUT":"DNF"); else { int sc=kscore(ord[i]), tot=(kt.laps+1)*knp; if(sc>knp/4 && nrc>1){ int est=k_clock+(int)((s32)(tot-sc)*k_clock/(sc>1?sc:1)); kfmt_time(t,est); } else scpy(t,"--"); } text(pg,172,y,t,c,1);   // the ones still going: about when they will finish
         if(k_type==1){ scpy(t,"+"); ncat(t,cpts[i]); text(pg,206,y,t,C_CYAN,1); } }
     if(nrc>1){ if(ord[0]){ scpy(l1,rc[ord[0]].name); scat(l1,": \""); scat(l1, rc[ord[0]].being==KB_CRIT0||rc[ord[0]].being==KB_CRIT1 ? "SQUEAK! SQUEAK!" : kbeing_brag[rc[ord[0]].being]); scat(l1,"\""); l1[54]=0; ctext(pg,120,112,l1,C_GREY); }
         else ctext(pg,120,112,"FIRST PLACE! THE CROWD GOES WILD. MOSTLY BUGS.",C_GREEN); }
@@ -247,7 +254,7 @@ static void kbuild_finish(void){
 static int ksv_sel; static void ksv_row(int i, char *b, int *c){ KRec r; if(krec_get(i,&r)){ scpy(b,""); ncat(b,i+1); scat(b,". "); scat(b,r.name); } else { scpy(b,""); ncat(b,i+1); scat(b,". (EMPTY)"); *c=C_DGREY; } }
 static void kbuild_save(volatile u16 *pg){
     KRec r; int pick=-1; for(int i=0;i<NKREC;i++) if(!krec_get(i,&r)){ pick=i; break; }
-    if(pick<0){ ksv_sel=0; list_desc=0; int k=list_pick(pg,"ALL 50 SPOTS ARE FULL. REPLACE WHICH?",NKREC>13?13:NKREC,ksv_row,&ksv_sel,"A: REPLACE   B: BACK"); if(k<0) return; pick=k; }
+    if(pick<0){ ksv_sel=0; list_desc=0; int k=list_pick(pg,"ALL 50 SPOTS ARE FULL. REPLACE WHICH?",NKREC,ksv_row,&ksv_sel,"A: REPLACE   B: BACK"); if(k<0) return; pick=k; }
     memset(&r,0,sizeof r); if(kw_mode) kw_fav(&r.at); else { if(uni_alloc(uni_w)<0){ say("TOO MANY UNIVERSES SAVED. DELETE A FAVOURITE"); return; } fav_here(&r.at); } r.n=kt.n; r.laps=kt.laps; r.riv=kt.riv; r.cls=kt.cls; r.flags=kt.flags; r.surf=kt.surf; r.shape=255;
     for(int i=0;i<KG_MAX;i++){ r.gx[i]=kt.gx[i]; r.gy[i]=kt.gy[i]; } memcpy(r.name,kt.name,16); r.name[15]=0; krec_put(pick,&r); k_rec=pick;
     char b[40]; scpy(b,"SAVED AS TRACK "); ncat(b,pick+1); scat(b,". RACE IT ANYTIME"); say(b); sfx(6); kart_save(); }
@@ -266,7 +273,7 @@ static void kmy_tracks_(volatile u16 *pg){
     int sel=0;
     while(1){ KRec r; kmy_n=0; for(int i=0;i<NKREC;i++) if(krec_get(i,&r)) kmy_idx[kmy_n++]=i;
         if(!kmy_n){ const char *ln[2]={"YOU HAVE NOT SAVED ANY TRACKS YET.","PICK BUILD A TRACK TO MAKE ONE."}; card(pg,"YOUR TRACKS",ln,2); return; }
-        if(sel>=kmy_n) sel=kmy_n-1; list_desc=kmy_desc; int k=list_pick(pg,"YOUR TRACKS",kmy_n>11?11:kmy_n,kmy_row,&sel,"A: PICK   B: BACK"); list_desc=0; if(k<0) return;
+        if(sel>=kmy_n) sel=kmy_n-1; list_desc=kmy_desc; int k=list_pick(pg,"YOUR TRACKS",kmy_n,kmy_row,&sel,"A: PICK   B: BACK"); list_desc=0; if(k<0) return;
         int ri=kmy_idx[k]; krec_get(ri,&r); int here=krec_here(&r);
         static const char *const oh[4]={"RACE IT","TIME TRIAL","DELETE IT","BACK"}, *const ot[4]={"SAVE THE PLANET AS A FAVOURITE","DELETE IT","BACK",""};
         const char *const *op = here ? oh : ot; int on = here ? 4 : 3;

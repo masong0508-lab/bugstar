@@ -41,8 +41,8 @@ int main(void){
         struct sockaddr_in dst={0};
         dst.sin_family=AF_INET;dst.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
         dst.sin_port=htons(host.local_port);
-        old.type=BSNET_INPUT;old.tick=120;old.length=3;old.payload[0]=1;
-        int n=bsnet_pack(&old,bytes,sizeof bytes);assert(n==11);
+        old.generation=client.generation;old.type=BSNET_INPUT;old.tick=120;old.length=3;old.payload[0]=1;
+        int n=bsnet_pack(&old,bytes,sizeof bytes);assert(n==15);
         assert(sendto((int)client.sock,bytes,(size_t)n,0,
                       (struct sockaddr*)&dst,sizeof dst)==n);
         pcnet_step(&host,150,&h);
