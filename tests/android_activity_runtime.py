@@ -175,3 +175,102 @@ with tempfile.TemporaryDirectory() as directory:
         else:
             assert result.returncode == 0 and not reopens and taps == ["1 160 88 320 568"], result
     print("Android smoke: genuine action/page acknowledgement, changed-instance geometry retry and stale-log rejection PASS")
+
+# Use the production PID/instance log filters and tutorial handshake. Model
+# Android dropping a tap, or accepting it just before replacing the Activity.
+tutorial_fixture = r"""
+scenario=$1
+printf 2000 > pid;printf 1 > instance;printf 1 > active
+: > taps;: > help_reads;: > reveals;: > forbidden
+cat > logs <<'EOF'
+I/BUGSTAR_BOOT( 2000): first rendered game frame instance=1
+I/BUGSTAR_PAD( 2000): mode w=320 h=568 x=115 y=521 epoch=7 instance=1
+I/BUGSTAR_UI( 2000): touch menu page=7 w=320 h=568 footer=36 instance=1
+I/BUGSTAR_UI( 2000): touch menu action page=7 hit=-3 instance=1
+EOF
+sleep() { :; }
+app_pid() { cat pid; }
+adb() {
+    if [[ $1 == logcat ]];then cat logs;else printf '%s\n' "$*" >> forbidden;return 98;fi
+}
+foreground() { [[ $(cat active) == 1 ]]; }
+reveal_pad() { cat instance >> reveals; }
+wait_log() {
+    if [[ $1 == BUGSTAR_UI ]];then printf '%s\n' "$*" >> help_reads;fi
+    wait_log_impl "$@"
+}
+replace_activity() {
+    local next=$1 help=$2
+    printf '%s' "$next" > instance
+    printf 'I/BUGSTAR_BOOT( 2000): first rendered game frame instance=%s\n' "$next" >> logs
+    if [[ $scenario != wrong_pad_instance ]];then
+        printf 'I/BUGSTAR_PAD( 2000): mode w=360 h=640 x=130 y=580 epoch=%s instance=%s\n' "$((7+next))" "$next" >> logs
+    fi
+    if ((help));then
+        printf 'I/BUGSTAR_UI( 2000): touch menu page=7 w=360 h=640 footer=40 instance=%s\n' "$next" >> logs
+    fi
+}
+tap_drawable() {
+    local id
+    id=$(cat instance)
+    printf '%s %s %s %s %s\n' "$id" "$1" "$2" "$3" "$4" >> taps
+    case "$scenario:$id" in
+        replacement:1) replace_activity 2 1;return;;
+        missing_help:1) replace_activity 2 0;return;;
+        changing:*) replace_activity "$((id+1))" 1;return;;
+        stale:*) return;;
+        lost_process:*) printf 3000 > pid;return;;
+        wrong_instance:*)
+            printf 'I/BUGSTAR_UI( 2000): touch menu action page=7 hit=-3 instance=2\n' >> logs
+            printf 'I/BUGSTAR_UI( 3000): touch menu action page=7 hit=-3 instance=1\n' >> logs
+            return;;
+    esac
+    printf 'I/BUGSTAR_UI( 2000): touch menu action page=7 hit=-3 instance=%s\n' "$id" >> logs
+    if [[ $scenario == acknowledged_replacement || $scenario == wrong_pad_instance ]];then
+        replace_activity 2 0
+        if [[ $scenario == wrong_pad_instance ]];then
+            printf 'I/BUGSTAR_PAD( 2000): mode w=320 h=568 x=115 y=521 epoch=99 instance=1\n' >> logs
+        fi
+        return
+    fi
+    if [[ $scenario != stale_pad ]];then
+        printf 'I/BUGSTAR_PAD( 2000): mode w=320 h=568 x=115 y=521 epoch=%s instance=%s\n' "$((8+id))" "$id" >> logs
+    fi
+    if [[ $scenario == background ]];then printf 0 > active;fi
+}
+epoch=$(dismiss_tutorial 'touch menu page=7 w=320 h=568 footer=36 instance=1')
+printf 'before_play_epoch=%s\n' "$epoch"
+"""
+tutorial_script = "set -euo pipefail\n" + "\n".join([
+    shell_function("field"), shell_function("current_log"), shell_function("instance_log"),
+    shell_function("wait_log").replace("wait_log()", "wait_log_impl()", 1),
+    shell_function("fresh_pad_after"), shell_function("dismiss_tutorial"),
+]) + tutorial_fixture
+with tempfile.TemporaryDirectory() as directory:
+    path = Path(directory)
+    for scenario in ("ordinary", "replacement", "acknowledged_replacement", "stale",
+                     "wrong_instance", "missing_help", "lost_process", "stale_pad",
+                     "wrong_pad_instance", "background", "changing"):
+        result = subprocess.run(["bash", "-c", tutorial_script, "tutorial-fixture", scenario],
+                                cwd=path, capture_output=True, text=True, timeout=20)
+        taps = (path / "taps").read_text().splitlines()
+        help_reads = (path / "help_reads").read_text().splitlines()
+        assert not (path / "forbidden").read_text(), "navigation tried to rescue/relaunch the Activity"
+        if scenario == "replacement":
+            assert result.returncode == 0, result.stderr
+            assert taps == ["1 160 550 320 568", "2 180 620 360 640"] and len(help_reads) == 1
+            assert "before_play_epoch=9" in result.stdout
+            assert "hit=-3 instance=2" in result.stderr and "epoch=10 instance=2" in result.stderr
+        elif scenario == "acknowledged_replacement":
+            assert result.returncode == 0 and not help_reads and len(taps) == 1, result.stderr
+            assert "before_play_epoch=7" in result.stdout
+            assert "hit=-3 instance=1" in result.stderr and "epoch=9 instance=2" in result.stderr
+        elif scenario == "ordinary":
+            assert result.returncode == 0 and not help_reads and taps == ["1 160 550 320 568"], result.stderr
+            assert "before_play_epoch=7" in result.stdout and "epoch=9 instance=1" in result.stderr
+        else:
+            assert result.returncode != 0, (scenario, result)
+            assert len(taps) == (4 if scenario == "changing" else 1), (scenario, taps)
+            if scenario not in ("missing_help", "changing"):
+                assert not help_reads, (scenario, help_reads)
+    print("Android tutorial smoke: dropped/acknowledged replacement, new geometry, fresh live pad, stale evidence and no-rescue rejection PASS")

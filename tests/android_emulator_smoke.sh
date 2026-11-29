@@ -67,17 +67,68 @@ reveal_pad() {
 foreground() {
     adb shell dumpsys activity activities | grep -Ei 'mResumedActivity|topResumedActivity' | grep -F "$pkg" >/dev/null
 }
+instance_log() {
+    local tag=$1 pid=$2 instance=$3
+    adb logcat -d -v brief -s "$tag:I" '*:S' |
+        awk -v tag="$tag" -v pid="$pid" -v instance="$instance" \
+            '$0 ~ ("/" tag "\\( *" pid "\\):") && $0 ~ (" instance=" instance "([[:space:]]|$)")'
+}
+fresh_pad_after() {
+    local epoch=$1 pid=$2 poll boot mode instance poked=-1
+    for ((poll=0;poll<60;poll++));do
+        [[ "$(app_pid)" == "$pid" ]] || { echo 'Tutorial navigation lost its native process' >&2;return 1; }
+        boot=$(current_log BUGSTAR_BOOT | grep -F 'first rendered game frame' | tail -1 || true)
+        if [[ -n "$boot" ]];then
+            instance=$(field "$boot" instance)
+            if ((poked!=instance)) && foreground;then reveal_pad;poked=$instance;fi
+            mode=$(current_log BUGSTAR_PAD | grep -F 'mode w=' | tail -1 || true)
+            if [[ -n "$mode" ]] && (( $(field "$mode" instance)==instance && $(field "$mode" epoch)>epoch )) && foreground;then
+                printf '%s\n' "$mode";return 0
+            fi
+        fi
+        sleep 1
+    done
+    echo 'No fresh live-instance touch pad after the tutorial acknowledgement' >&2;return 1
+}
+dismiss_tutorial() {
+    local help=$1 pid instance current before action mode epoch w h footer attempt poll
+    pid=$(app_pid)
+    [[ "$pid" =~ ^[0-9]+$ ]] || { echo 'Tutorial has no live native process' >&2;return 1; }
+    for ((attempt=0;attempt<4;attempt++));do
+        instance=$(field "$help" instance)
+        w=$(field "$help" w);h=$(field "$help" h);footer=$(field "$help" footer)
+        mode=$(current_log BUGSTAR_PAD | grep -F 'mode w=' | tail -1 || true)
+        epoch=0;if [[ -n "$mode" ]];then epoch=$(field "$mode" epoch);fi
+        # Count only this window's acknowledgements BEFORE tapping. PLAY may
+        # succeed just before replacement; an older hit must never satisfy it.
+        before=$(instance_log BUGSTAR_UI "$pid" "$instance" | grep -Fc 'touch menu action page=7 hit=-3 ' || true)
+        tap_drawable "$((w/2))" "$((h-footer/2))" "$w" "$h"
+        for ((poll=0;poll<60;poll++));do
+            [[ "$(app_pid)" == "$pid" ]] || { echo 'Tutorial navigation lost its native process' >&2;return 1; }
+            current=$(field "$(wait_log BUGSTAR_BOOT 'first rendered game frame')" instance)
+            action=$(instance_log BUGSTAR_UI "$pid" "$instance" |
+                grep -F 'touch menu action page=7 hit=-3 ' | tail -n "+$((before+1))" | head -1 || true)
+            if [[ -n "$action" ]];then
+                printf '%s\n' "$action" >&2
+                fresh_pad_after "$epoch" "$pid" >&2 || return 1
+                printf '%s\n' "$epoch";return 0
+            fi
+            if ((current!=instance));then break;fi
+            sleep 1
+        done
+        if ((current<=instance));then echo 'PLAY tap failed in the current native instance' >&2;return 1;fi
+        # No acknowledgement: Android dropped the old-window touch. Pending
+        # help must reappear and receive a genuine new-instance PLAY tap.
+        help=$(wait_log BUGSTAR_UI 'touch menu page=7 ') || return 1
+    done
+    echo 'Activity kept changing during genuine tutorial navigation' >&2;return 1
+}
 open_main_menu() {
     local epoch=$1 menu mode attempt fresh poll w h x y
     for ((attempt=0;attempt<4;attempt++));do
         menu=$(current_log BUGSTAR_UI | grep -F 'touch menu page=0 ' | tail -1 || true)
         if [[ -n "$menu" ]];then printf '%s\n' "$menu";return 0;fi
-        mode=$(current_log BUGSTAR_PAD | grep -F 'mode w=' | tail -1 || true)
-        if ! foreground;then
-            if [[ -n "$mode" ]];then epoch=$(field "$mode" epoch);fi
-            adb shell am start -W -n "$activity" >&2
-        fi
-        reveal_pad
+        if foreground;then reveal_pad;fi
         fresh=0
         for ((poll=0;poll<20;poll++));do
             mode=$(current_log BUGSTAR_PAD | grep -F 'mode w=' | tail -1 || true)
@@ -125,13 +176,8 @@ wait_log BUGSTAR_BOOT 'first rendered game frame'
 wait_log BUGSTAR_RENDER 'opaque menu: game composition bypassed'
 adb shell ps | grep "$pkg"
 help=$(wait_log BUGSTAR_UI 'touch menu page=7 ')
-w=$(field "$help" w); h=$(field "$help" h); footer=$(field "$help" footer)
 adb exec-out screencap -p > android-boot.png
-before=$(current_log BUGSTAR_PAD | grep -F 'mode w=' | tail -1 || true)
-epoch=0
-if [[ -n "$before" ]];then epoch=$(field "$before" epoch);fi
-tap_drawable "$((w/2))" "$((h-footer/2))" "$w" "$h"
-wait_log BUGSTAR_UI 'touch menu action page=7 hit=-3'
+epoch=$(dismiss_tutorial "$help")
 # Require a real pad draw after PLAY, not its startup/pre-tutorial position.
 menu=$(open_main_menu "$epoch")
 navigate_video "$menu"

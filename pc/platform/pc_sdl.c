@@ -1804,6 +1804,9 @@ int plat_open(int argc, char **argv){
     platform_ready=0;
     pc_mp_reset_session();
 #ifdef PC_ANDROID
+    // Pause/teardown saves settings before PLAY may have been acknowledged.
+    // Keep that pending tutorial across this process's Activity replacement.
+    int tutorial_pending=g_first_run||g_help_first;
     // onDestroy joins the previous game thread before the next SDL_main.
     // Preferences are reloaded below; no UI/input/lifecycle latch is reused.
     android_instance++;boot_logged=menu_render_logged=0;
@@ -1818,6 +1821,9 @@ int plat_open(int argc, char **argv){
     g_low_ram=g_mem_pressure=0;memset(&g_governor,0,sizeof g_governor);
 #endif
     cfg_defaults(); { FILE *tf=fopen(g_cfgpath,"r"); if(tf) fclose(tf); else g_first_run=1; } cfg_load();
+#ifdef PC_ANDROID
+    if(tutorial_pending)g_first_run=1;
+#endif
     int force_fs=-1; const char *drv=NULL;
     int lan_host=0,lan_coop=0; const char *lan_join_ip=NULL; unsigned lan_port=33777;
     for(int i=1;i<argc;i++){

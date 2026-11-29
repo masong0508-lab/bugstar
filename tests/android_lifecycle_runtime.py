@@ -187,3 +187,64 @@ with tempfile.TemporaryDirectory() as directory:
                     "-fsanitize=undefined", "-fno-sanitize-recover=all",
                     str(source), "-o", str(executable)], check=True)
     subprocess.run([str(executable)], check=True)
+
+# A configuration teardown writes settings even when the first-run tutorial has
+# not been acknowledged. Exercise the real front-end entry through cfg_load,
+# with an existing settings file, rather than inferring completion from that file.
+sdl = (root / "pc/platform/pc_sdl.c").read_text()
+startup = sdl[sdl.index("int plat_open(int argc, char **argv){"):
+              sdl.index("    int force_fs=-1; const char *drv=NULL;")]
+startup_prefix = r"""
+#define PC_ANDROID 1
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+static int platform_ready,android_instance,boot_logged,menu_render_logged;
+static int menu_open,menu_page,menu_sel,menu_wait,menu_slot;
+static int g_bg,g_app_save,g_app_resume,g_pace_reset,g_paused_focus;
+static int g_first_run,g_help_first,g_size_arg,g_quiet,g_touch,g_thide,g_no_audio,g_fast;
+static unsigned char kst[512];static int g_lastkeys;
+static int ted_on,ted_sel,tm_page,tm_info_first,pad_report_visible;
+static int dw_,dh_,shot_pending,saved_at,fps_n,present_n,fps_show,tick_show,a_acc;
+static char toast[80];static int toast_until,g_low_ram,g_mem_pressure;
+static struct {unsigned count,slow;int level;} g_governor;
+static const char *g_cfgpath;
+static int saved_setting;
+static void pc_mp_reset_session(void) {}
+static void touch_release_all(void) {}
+static void cfg_defaults(void) { saved_setting=0; }
+static void cfg_load(void) { saved_setting=7; }
+"""
+startup_cases = r"""
+int main(int argc,char **argv){
+    assert(argc==2);g_cfgpath=argv[1];
+    FILE *f=fopen(g_cfgpath,"w");assert(f);fputs("settings saved on pause\n",f);assert(fclose(f)==0);
+    /* Restart before the scheduled first tutorial draw. */
+    g_first_run=1;g_help_first=0;
+    plat_open(0,0);assert(g_first_run==1&&!g_help_first&&saved_setting==7);
+    /* Restart while the unacknowledged tutorial is visible, more than once. */
+    for(int i=0;i<2;i++){
+        g_first_run=0;g_help_first=1;
+        plat_open(0,0);assert(g_first_run==1&&!g_help_first&&saved_setting==7);
+    }
+    /* A real PLAY acknowledgement clears both flags: do not show it again. */
+    g_first_run=g_help_first=0;
+    plat_open(0,0);assert(!g_first_run&&!g_help_first&&saved_setting==7);
+    assert(unlink(g_cfgpath)==0);
+    plat_open(0,0);assert(g_first_run==1&&!g_help_first);
+    puts("Android tutorial restart: pending/visible help survives saved settings; acknowledged help stays dismissed PASS");
+}
+"""
+with tempfile.TemporaryDirectory() as directory:
+    path = Path(directory)
+    source, executable = path / "tutorial_restart.c", path / "tutorial_restart"
+    source.write_text(startup_prefix + startup + "return 0;\n}\n" + startup_cases)
+    subprocess.run(["cc", "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
+                    "-Wno-unused-parameter", "-fsanitize=undefined", "-fno-sanitize-recover=all",
+                    str(source), "-o", str(executable)], check=True)
+    result = subprocess.run([str(executable), str(path / "settings.cfg")],
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
+    print(result.stdout, end="")
