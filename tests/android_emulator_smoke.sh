@@ -4,11 +4,9 @@ set -euo pipefail
 apk=${1:?APK path required}
 pkg=org.bugstar.app
 activity="$pkg/.BugstarActivity"
-font_scale=""
 finish() {
     adb logcat -d > android-boot.log || true
     adb exec-out screencap -p > android-last.png || true
-    if [[ -n "$font_scale" ]]; then adb shell settings put system font_scale "$font_scale" || true; fi
 }
 trap finish EXIT
 app_pid() {
@@ -66,6 +64,59 @@ reveal_pad() {
     ((w>0 && h>0))
     adb shell input tap "$((left+w/2))" "$((top+h/4))"
 }
+foreground() {
+    adb shell dumpsys activity activities | grep -Ei 'mResumedActivity|topResumedActivity' | grep -F "$pkg" >/dev/null
+}
+open_main_menu() {
+    local epoch=$1 menu mode attempt fresh poll w h x y
+    for ((attempt=0;attempt<4;attempt++));do
+        menu=$(current_log BUGSTAR_UI | grep -F 'touch menu page=0 ' | tail -1 || true)
+        if [[ -n "$menu" ]];then printf '%s\n' "$menu";return 0;fi
+        mode=$(current_log BUGSTAR_PAD | grep -F 'mode w=' | tail -1 || true)
+        if ! foreground;then
+            if [[ -n "$mode" ]];then epoch=$(field "$mode" epoch);fi
+            adb shell am start -W -n "$activity" >&2
+        fi
+        reveal_pad
+        fresh=0
+        for ((poll=0;poll<20;poll++));do
+            mode=$(current_log BUGSTAR_PAD | grep -F 'mode w=' | tail -1 || true)
+            if [[ -n "$mode" ]] && (( $(field "$mode" epoch)>epoch )) && foreground;then fresh=1;break;fi
+            sleep 1
+        done
+        if (( !fresh ));then continue;fi
+        w=$(field "$mode" w);h=$(field "$mode" h);x=$(field "$mode" x);y=$(field "$mode" y)
+        tap_drawable "$x" "$y" "$w" "$h"
+        menu=$(wait_log BUGSTAR_UI 'touch menu page=0 ' 5 || true)
+        if [[ -n "$menu" ]];then printf '%s\n' "$menu";return 0;fi
+    done
+    echo 'Could not open current-instance options through its drawn touch pad' >&2;return 1
+}
+navigate_video() {
+    local menu=$1 attempt poll instance current action video w h header row
+    for ((attempt=0;attempt<4;attempt++));do
+        instance=$(field "$menu" instance)
+        w=$(field "$menu" w);h=$(field "$menu" h)
+        header=$(field "$menu" header);row=$(field "$menu" row)
+        tap_drawable "$((w/2))" "$((header+row+row/2))" "$w" "$h"
+        for ((poll=0;poll<60;poll++));do
+            current=$(field "$(wait_log BUGSTAR_BOOT 'first rendered game frame')" instance)
+            if ((current!=instance));then break;fi
+            action=$(current_log BUGSTAR_UI | grep -F 'touch menu action page=0 hit=1 ' | tail -1 || true)
+            video=$(current_log BUGSTAR_UI | grep -F 'touch menu page=1 ' | tail -1 || true)
+            if [[ -n "$action" && -n "$video" ]] &&
+                    (( $(field "$action" instance)==instance && $(field "$video" instance)==instance ));then
+                printf '%s\n%s\n' "$action" "$video";return 0
+            fi
+            sleep 1
+        done
+        # Android can replace the surface between the draw and input tap.
+        # Retry only after a proven native instance change, using new geometry.
+        if ((current==instance));then echo 'Options tap failed in the current native instance' >&2;return 1;fi
+        menu=$(open_main_menu 0) || return 1
+    done
+    echo 'Activity kept changing during genuine options navigation' >&2;return 1
+}
 adb install -r "$apk"
 adb shell pm clear "$pkg"
 adb logcat -c
@@ -82,38 +133,8 @@ if [[ -n "$before" ]];then epoch=$(field "$before" epoch);fi
 tap_drawable "$((w/2))" "$((h-footer/2))" "$w" "$h"
 wait_log BUGSTAR_UI 'touch menu action page=7 hit=-3'
 # Require a real pad draw after PLAY, not its startup/pre-tutorial position.
-foreground() {
-    adb shell dumpsys activity activities | grep -Ei 'mResumedActivity|topResumedActivity' | grep -F "$pkg" >/dev/null
-}
-menu=""
-for ((attempt=0;attempt<4;attempt++));do
-    # A late result from an earlier tap still proves genuine touch navigation.
-    menu=$(current_log BUGSTAR_UI | grep -F 'touch menu page=0 ' | tail -1 || true)
-    if [[ -n "$menu" ]];then break;fi
-    mode=$(current_log BUGSTAR_PAD | grep -F 'mode w=' | tail -1 || true)
-    if ! foreground;then
-        if [[ -n "$mode" ]];then epoch=$(field "$mode" epoch);fi
-        adb shell am start -W -n "$activity"
-    fi
-    reveal_pad
-    fresh=0
-    for ((poll=0;poll<20;poll++));do
-        mode=$(current_log BUGSTAR_PAD | grep -F 'mode w=' | tail -1 || true)
-        if [[ -n "$mode" ]] && (( $(field "$mode" epoch)>epoch )) && foreground;then fresh=1;break;fi
-        sleep 1
-    done
-    if (( !fresh ));then continue;fi
-    w=$(field "$mode" w); h=$(field "$mode" h); x=$(field "$mode" x); y=$(field "$mode" y)
-    tap_drawable "$x" "$y" "$w" "$h"
-    menu=$(wait_log BUGSTAR_UI 'touch menu page=0 ' 5 || true)
-    if [[ -n "$menu" ]];then break;fi
-done
-[[ -n "$menu" ]]
-w=$(field "$menu" w); h=$(field "$menu" h)
-header=$(field "$menu" header); row=$(field "$menu" row)
-tap_drawable "$((w/2))" "$((header+row+row/2))" "$w" "$h"
-wait_log BUGSTAR_UI 'touch menu action page=0 hit=1'
-wait_log BUGSTAR_UI 'touch menu page=1 '
+menu=$(open_main_menu "$epoch")
+navigate_video "$menu"
 adb exec-out screencap -p > android-touch-menu.png
 resume_instance=$(field "$(wait_log BUGSTAR_BOOT 'first rendered game frame')" instance)
 adb shell input keyevent KEYCODE_HOME
@@ -123,27 +144,24 @@ wait_log BUGSTAR_LIFE "foreground resume instance=$resume_instance"
 adb shell ps | grep "$pkg"
 adb exec-out screencap -p > android-resume.png
 echo 'Android boot, genuine touch tutorial/options navigation, and Home/resume PASS'
-# fontScale is intentionally not handled in the manifest: Android must run
-# onDestroy, join SDL_main, then recreate the Activity in the SAME process.
-# Exercise this twice, including restoration of the emulator's original value.
-font_scale=$(adb shell settings get system font_scale | tr -d '\r')
-[[ "$font_scale" =~ ^[0-9]+([.][0-9]+)?$ ]] || font_scale=1.0
-changed_scale=1.15
-if [[ "$font_scale" == "$changed_scale" ]]; then changed_scale=1.30; fi
-for next_scale in "$changed_scale" "$font_scale"; do
+# The debug-only explicit request calls Activity.recreate() on the UI thread.
+# Unlike a settings database write, this delivers real framework teardown on
+# API 21 too. Require two complete same-process cycles with live touch input.
+for cycle in 1 2; do
     old_pid=$(app_pid)
     old_instance=$(field "$(wait_log BUGSTAR_BOOT 'first rendered game frame')" instance)
-    adb shell settings put system font_scale "$next_scale"
+    adb shell am start -W -n "$activity" -a "$pkg.RECREATE_FOR_TEST"
     wait_log BUGSTAR_LIFE "native resources closed instance=$old_instance"
     fresh=0
     for ((poll=0;poll<60;poll++)); do
         [[ "$(app_pid)" == "$old_pid" ]] || { echo 'Activity recreation lost its native process' >&2; exit 1; }
-        if ! foreground; then adb shell am start -W -n "$activity"; fi
         boot=$(current_log BUGSTAR_BOOT | grep -F 'first rendered game frame' | tail -1 || true)
-        if [[ -n "$boot" ]] && (( $(field "$boot" instance)>old_instance )); then fresh=1;break;fi
+        # Do not rescue a replacement that closes itself to the launcher.
+        # Framework recreation must resume it automatically in this process.
+        if [[ -n "$boot" ]] && (( $(field "$boot" instance)>old_instance )) && foreground; then fresh=1;break;fi
         sleep 1
     done
-    ((fresh==1))
+    ((fresh==1)) || { echo 'Activity replacement did not resume automatically' >&2; exit 1; }
     reveal_pad
     mode=$(wait_log BUGSTAR_PAD 'mode w=')
     w=$(field "$mode" w);h=$(field "$mode" h)
@@ -154,7 +172,6 @@ for next_scale in "$changed_scale" "$font_scale"; do
     wait_log BUGSTAR_UI 'touch menu action page=0 hit=-3'
     wait_log BUGSTAR_PAD 'mode w='
 done
-font_scale=""
 adb exec-out screencap -p > android-recreated.png
 echo 'Android same-process Activity destroy/recreate, fresh frames and genuine touch controls twice PASS'
 if [[ -n "${2:-}" ]]; then
