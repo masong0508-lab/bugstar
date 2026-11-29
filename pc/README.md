@@ -1,7 +1,7 @@
 # BUGSTAR PC
 
-The GBA game's **own C code** built for a PC (Linux 64-bit, Windows 32-bit) on a fake GBA, with an SDL2 window and PC-only extras.
-Status 8 Nov 2026 (patch 46): playable in a window (keyboard, gamepad, mouse, fullscreen, options with Esc, a first-start tutorial), on Android (touch pad, see `android/README.md`), and headless for tests.
+The GBA game's **own C code** built for a PC (Linux 64-bit and Windows 64-bit/AMD64) on a fake GBA, with an SDL2 window and PC-only extras. Historical Windows 32-bit build notes are retained below.
+Status recorded 8 Nov 2026 (patch 46): playable in a window (keyboard, gamepad, mouse, fullscreen, options with Esc, a first-start tutorial), on Android (touch pad, see `android/README.md`), and headless for tests.
 
 ```
 ./pc/build.sh                              # builds pc/bugstar_pc (needs gcc, python3, SDL2 dev files)
@@ -13,7 +13,7 @@ Status 8 Nov 2026 (patch 46): playable in a window (keyboard, gamepad, mouse, fu
 **Keys:** arrows/WASD move, X or Space = A, Z or K = B, Backspace/Tab = Select, Enter = Start, E = R, Q = L, Q+E = Stormclock Coil.
 Esc = options (video, audio, rebind keys and pad), F11 fullscreen, F12 screenshot, F3 fps. Gamepad and mouse work.
 **Saves:** with `portable.txt` next to the exe (as in the zip/tar.gz packages), saves, settings and screenshots go in `data/`; without it, in the per-OS user folder.
-**Packages:** `pc/dist/BUGSTAR-PC-linux64.tar.gz` and `BUGSTAR-PC-windows32.zip` (the Windows exe is cross-compiled and has never been run on real Windows).
+**Packages:** current Windows CI produces `BUGSTAR-PC-windows64.zip` with an AMD64 executable and a Windows-runner headless smoke test. The `pc/dist/BUGSTAR-PC-linux64.tar.gz` and older `BUGSTAR-PC-windows32.zip` packaging notes are retained below; the older Windows32 executable was cross-compiled without a Windows runtime test at that time.
 **Known fixes (Nov 2026):** the planet creator used to crash on some planets because a game global named `sinf` shadowed libm `sinf()` (build.sh now renames it).
 Random-key fuzz runs (14 seeds, 12,000 to 20,000 frames) and every test in pc/tests pass. The numbers in the old "Not done" list below
 about no window, no sound and wrong kart ground are history; the window, sound, gamepad, kart ground and native dungeon exist now (see ROADMAP_NEXT.md).
@@ -48,7 +48,7 @@ about no window, no sound and wrong kart ground are history; the window, sound, 
 
 ## Not done (the limits)
 
-- **Windows exe** is cross-compiled and has never been run on real Windows.
+- **Windows runtime coverage:** the current AMD64 executable runs a 60-frame headless script on the Windows CI runner. Interactive graphics, audio, controller compatibility and physical-device performance are outside that smoke test; the older Windows32 notes below describe earlier coverage.
 - **Native-resolution 3D** (space, planet, dungeon, terraced cavern, kart) is done; the speeds are in the table under "Native 3D views" below. The space cockpit frame and the dungeon wall tops and bottoms are native and anti-aliased now. ULTRA is bloom and glow (no supersampling). Esc > VIDEO > QUALITY (AUTO, LOW, MEDIUM, HIGH) trades detail for speed; AUTO watches the frame time per view (dungeon, planet) and steps down or up; LOW also draws a half-size picture with repeated pixels.
 - **Not drawn:** windows, mosaic, tile backgrounds, object-window sprites (the game's code does not use them; only the skipped boot logo uses tile layers).
 - **Kart NATIVE view** costs about 23 ms of CPU a frame at 1200x800 (it was 34 to 44): about 12 ms on two free cores, see the table. Planet and terrace views at 1200x800 need a 4-core PC for 60 fps.
@@ -284,9 +284,20 @@ equal, the laws file holds the preset, the size and the cheat mark, a continued 
 If the model changes on purpose, make the golden again with `pc/tests/laws.sh --make-golden`. 49 HOW BIG pages about the laws and the real numbers behind them are in `pc/facts/11_laws.py`.
 
 ## Window version and packages
+
+### Current Windows 64-bit package
+
+[`windows64.yml`](https://github.com/masong0508-lab/bugstar/blob/main/.github/workflows/windows64.yml) builds `BUGSTAR.exe` on `windows-latest` using MSYS2/MINGW64 and `PC_WIN64=1`. It checks that the PE machine type is AMD64 (`0x8664`) and that the executable is not large-address-aware, then runs a 60-frame headless script on the actual Windows runner. The smoke requires the script's `end frame` output and rejects a reported GBA memory-map failure.
+
+The workflow packages `BUGSTAR-PC-windows64.zip` with `BUGSTAR.exe`, `SDL2.dll`, `portable.txt`, this README and a clean `data/` folder. Extract the complete ZIP to a writable folder and run `BUGSTAR.exe`; preserve an existing installation's `data/` folder when updating. This CI check verifies startup and script completion on Windows. It does not establish interactive gameplay quality or physical-device graphics, audio, controller or performance coverage.
+
+### Historical Linux and Windows32 packaging notes
+
+The following commands and coverage notes describe the earlier packages and are retained for reference. The current Windows64 release uses the workflow above.
+
 `./pc/build.sh` builds the window version (SDL2). Linux: `bugstar_pc` (libSDL2 bundled in `lib/` in the tar.gz). Windows: a 32-bit exe cross-built with llvm-mingw
 (`PC_WIN=<SDL2 mingw i686 dir> PC_CC=i686-w64-mingw32-gcc PC_ARCH=-m32 PC_OUT=BUGSTAR.exe PC_CFLAGS="-include stdio.h -include string.h -include stdlib.h -Wno-error -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types" ./pc/build.sh`).
-32-bit on purpose: the game keeps addresses in 32-bit numbers, so no stack trick is needed; the GBA memory map uses VirtualAlloc. The Windows exe was compiled, NOT run (no Windows/Wine here; `pc/tests/win_smoke.sh` runs it wherever wine is installed).
+32-bit on purpose: the game keeps addresses in 32-bit numbers, so no stack trick is needed; the GBA memory map uses VirtualAlloc. At the time of these older notes, the Windows32 exe was compiled, NOT run (no Windows/Wine in that sandbox; `pc/tests/win_smoke.sh` runs it wherever wine is installed).
 Keys: arrows/WASD, X/Space=A, Z/K=B, Backspace/Tab=Select, Enter=Start, Q=L, E=R (Coil = Q+E). Esc = options, F11 fullscreen, F12 screenshot.
 
 **Making the packages: `pc/make_dist.sh [linux|windows]`.** Builds the Linux game and the Windows exe, then repacks `pc/dist/BUGSTAR-PC-linux64.tar.gz` and
@@ -297,10 +308,10 @@ swaps in the fresh `BUGSTAR` / `BUGSTAR.exe`, empties `data/` (so no saves ship;
 `COPY_TO=<folder>` copies the finished packages there too. Without the Windows pieces `make_dist.sh linux` still works, and the full run stops before it changes anything.
 Run it after any change that reaches the game (the packages are what people download, so a stale one ships old bugs).
 
-**Windows smoke test: `pc/tests/win_smoke.sh [--strict] [seconds]`.** Always checks the zip (a 32-bit PE `BUGSTAR.exe`, `SDL2.dll`, `portable.txt`, `README.txt`, a clean `data/`).
+**Historical Windows32/Wine smoke test: `pc/tests/win_smoke.sh [--strict] [seconds]`.** Always checks the zip (a 32-bit PE `BUGSTAR.exe`, `SDL2.dll`, `portable.txt`, `README.txt`, a clean `data/`).
 If `wine` is installed it also runs the exe from the zip for a few seconds with SDL's dummy video and audio drivers (no display needed) and passes when the game is still
 running at the end, `data/bugstar.sav` and `data/settings.ini` exist and wine reports no crash. Without wine it says SKIP and exits 0 (`--strict`: exit 3).
-Status: wine could not be installed in the build sandbox (apt mirrors, WineHQ and GitHub are blocked there), so the run half has not been executed yet; the Linux package
+Historical sandbox status: wine could not be installed in that build sandbox (apt mirrors, WineHQ and GitHub were blocked there), so the run half had not been executed; the Linux package
 does the same thing under SDL's dummy drivers (6 s, still running, `bugstar.sav` and `settings.ini` made).
 
 ## Game speed (patch 43): the GBA's own 59.7275 frames a second, on every machine

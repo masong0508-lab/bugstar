@@ -83,6 +83,7 @@ static void win_fatal(const char *what){
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"BUGSTAR",msg,NULL);
 }
 void pc_crash_thread_init(void);          // platform/pc_crash.c: an alternate signal stack for the calling thread
+void pc_crash_thread_finish(void);
 static void android_setup(void){
     // patch 35: the signal handlers are installed by platform/pc_crash.c (when libmain.so loads); a second set installed here replaced them, so the
     // backtrace file was never written. BugstarActivity (Java) shows the "crashed last time" box, so there is nothing to check here either.
@@ -113,10 +114,29 @@ static void game_entry(void){ if(g_view) pc_view_main(g_argc,g_argv); else bugst
 // main thread (plat_open) and then used from this one: SDL's GLES renderer cannot take the context over from the other thread (eglMakeCurrent fails),
 // so every draw call failed and the screen stayed black. So the thread opens the window itself, runs the game, and closes the window.
 static int g_open_win, g_thread_rc;
+#ifdef PC_ANDROID
+static int g_thread_finished;
+void pc_game_thread_finish(void){
+    if(g_thread_finished) return;
+    g_thread_finished=1;
+#ifdef PC_SDL
+    if(g_open_win) plat_close();
+#endif
+    pc_crash_thread_finish();
+}
+static void game_thread_cleanup(void *unused){
+    (void)unused;
+    pc_game_thread_finish();
+}
+#endif
 static void *game_thread(void *unused){
     (void)unused;
 #ifdef PC_ANDROID
+    g_thread_finished=0;
     pc_crash_thread_init();               // the signal stack of the main thread does not cover this thread
+    // Normal return and partial startup failure release owner-thread resources.
+    // SDL_QUIT closes them before pthread_exit; this fallback then does nothing.
+    pthread_cleanup_push(game_thread_cleanup,NULL);
 #endif
 #ifdef PC_SDL
     if(g_open_win){
@@ -124,11 +144,20 @@ static void *game_thread(void *unused){
 #ifdef PC_ANDROID
             fprintf(stderr,"plat_open failed: %s\n",SDL_GetError());
 #endif
-            win_fatal("BUGSTAR could not open its window."); g_thread_rc=2; return 0; } }
+            win_fatal("BUGSTAR could not open its window."); g_thread_rc=2;
+#ifndef PC_ANDROID
+            return 0;
 #endif
+        } }
+#endif
+#ifdef PC_ANDROID
+    if(!g_thread_rc) game_entry();
+    pthread_cleanup_pop(1);
+#else
     game_entry();
 #ifdef PC_SDL
     if(g_open_win) plat_close();
+#endif
 #endif
     return 0; }
 #endif
@@ -140,6 +169,7 @@ int main(int argc, char **argv){
     win_setup();
 #endif
 #ifdef PC_ANDROID
+    g_view=0;g_open_win=0;g_thread_rc=0;
     android_setup();
 #endif
     for(int i=1;i<argc;i++){
@@ -191,7 +221,8 @@ int main(int argc, char **argv){
 #elif defined(PC_PTHREAD_STACK)
     // patch 25: the DMA code keeps full-width pointers now (pc_dma_sad / pc_dma_dad), so the stack can be anywhere. A big stack on its own thread.
     { pthread_attr_t at; pthread_t th; pthread_attr_init(&at); pthread_attr_setstacksize(&at,16u<<20);
-      if(pthread_create(&th,&at,game_thread,0)){ perror("game thread"); return 2; }
+      int rc=pthread_create(&th,&at,game_thread,0); pthread_attr_destroy(&at);
+      if(rc){ perror("game thread"); return 2; }
       pthread_join(th,0); if(g_thread_rc) return g_thread_rc; }
 #else
     size_t ss=16u<<20; void *stk=mmap(0,ss,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_32BIT,-1,0);

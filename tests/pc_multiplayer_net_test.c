@@ -9,6 +9,32 @@
 #include <stdio.h>
 #include <string.h>
 static int abs_i(int x){return x<0?-x:x;}
+static void adapter_restart_test(void){
+    PcNetShip old_pose={1234,5678,-9000,0x11223344u,32,4};
+    PcNetShip new_pose={-4000,3500,-10000,0x55667788u,900,-48};
+    pc_mp_submit(&old_pose);pc_mp_frame(100);
+    assert(pc_mp_host(0)&&pc_mp_space_ready());
+    pc_mp_close();
+    /* Disconnect/recreate in the same paused menu must keep the real pose. */
+    assert(pc_mp_host(0)&&pc_mp_space_ready());
+    pc_mp_submit(&old_pose); /* Destroy may interrupt between submit and VBlank. */
+    pc_mp_reset_session();
+    assert(!pc_mp_role()&&!pc_mp_connected()&&!pc_mp_local_port());
+    assert(!pc_mp_local_ready()&&!pc_mp_peer_ready());
+    pc_mp_frame(1);
+    assert(pc_mp_host(0)&&!pc_mp_space_ready());
+    /* A restarted frame clock must never make the old world's pose recent. */
+    for(unsigned frame=2;frame<=121;frame++){
+        pc_mp_frame(frame);pc_mp_lobby_pump();
+        assert(!pc_mp_space_ready());
+    }
+    pc_mp_submit(&new_pose);pc_mp_frame(122);
+    assert(pc_mp_space_ready());
+    pc_mp_close();
+    assert(pc_mp_host(0)&&pc_mp_space_ready());
+    pc_mp_reset_session();
+    puts("LAN adapter: same-menu recreate keeps pose; full restart drops peer, pending submission and old-world frame history PASS");
+}
 int main(void){
     PcNetSession host, client;
     PcNetShip ah={1000,-2000,-8000,0xA0B0C0D0u,32,4};
@@ -79,14 +105,14 @@ int main(void){
         struct sockaddr_in dst={0};
         dst.sin_family=AF_INET;dst.sin_port=htons(client.local_port);
         dst.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
-        old.type=BSNET_EVENT;old.tick=500;old.length=4;
+        old.generation=host.generation;old.type=BSNET_EVENT;old.tick=500;old.length=4;
         old.payload[0]=100;old.payload[1]=100;
-        int n=bsnet_pack(&old,wire,sizeof wire);assert(n==12);
+        int n=bsnet_pack(&old,wire,sizeof wire);assert(n==16);
         assert(sendto((int)host.sock,wire,(size_t)n,0,
                       (struct sockaddr*)&dst,sizeof dst)==n);
         old.type=BSNET_STATE;old.length=8;old.tick=500;
         old.payload[0]=0x71;old.payload[1]=0x02; /* stale x=10000 */
-        n=bsnet_pack(&old,wire,sizeof wire);assert(n==16);
+        n=bsnet_pack(&old,wire,sizeof wire);assert(n==20);
         assert(sendto((int)host.sock,wire,(size_t)n,0,
                       (struct sockaddr*)&dst,sizeof dst)==n);
         pcnet_step(&client,630,&bc);
@@ -127,10 +153,10 @@ int main(void){
         struct sockaddr_in dst={0};
         dst.sin_family=AF_INET;dst.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
         dst.sin_port=htons(client.local_port);
-        score.type=BSNET_EVENT;score.tick=900;score.length=4;
+        score.generation=host.generation;score.type=BSNET_EVENT;score.tick=900;score.length=4;
         score.payload[0]=100;score.payload[1]=100;
         score.payload[2]=1;score.payload[3]=1;
-        int n=bsnet_pack(&score,wire,sizeof wire);assert(n==12);
+        int n=bsnet_pack(&score,wire,sizeof wire);assert(n==16);
         assert(sendto((int)host.sock,wire,(size_t)n,0,
                       (struct sockaddr*)&dst,sizeof dst)==n);
         pcnet_step(&client,1000,&bc);
@@ -141,6 +167,7 @@ int main(void){
     pcnet_step(&host,1001,&ah);
     assert(!host.connected && !pcnet_remote(&host,1001,&got));
     pcnet_close(&host);
+    adapter_restart_test();
     puts("LAN combat: 2 UDP sockets, world match, rejoin, host/client hits, authoritative HP, both victories PASS");
     return 0;
 }

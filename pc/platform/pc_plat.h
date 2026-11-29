@@ -10,7 +10,8 @@ void pc_psg_reset(void);
 void pc_psg_render(int16_t *out, int n);        // n stereo frames
 // --- the window front end (pc_sdl.c); only built with SDL (PC_SDL). pc_hw.c calls these in window mode.
 int  plat_open(int argc, char **argv);          // 0 = ok
-void plat_frame(void);                          // called at every vblank (game frame): present, poll, pace; sets keys with pc_set_keys
+void plat_wait_vblank(void);                    // pace simulation before advancing the emulated VBlank
+void plat_frame(void);                          // called at every vblank (game frame): present and poll; sets keys with pc_set_keys
 void plat_close(void);
 // --- pc_hw.c, for the platform layer
 void pc_set_keys(uint16_t down);                // GBA key bits down now (bit0 A, 1 B, 2 select, 3 start, 4 right, 5 left, 6 up, 7 down, 8 R, 9 L)

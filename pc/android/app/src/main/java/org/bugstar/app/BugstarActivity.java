@@ -8,6 +8,7 @@ import android.app.AlertDialog;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.app.Activity;
 import android.net.Uri;
 import android.os.Build;
@@ -40,11 +41,56 @@ import org.libsdl.app.SDLActivity;
 
 public class BugstarActivity extends SDLActivity {
     private boolean crashedLastTime = false;
+    private volatile boolean configurationTeardown;
     private static final int SAVE_EXPORT = 4012, SAVE_IMPORT = 4013, SRAM_SIZE = 32768;
     private static final byte[] SAVE_MAGIC = {'B','G','S','T','A','R','1','\n'};
     private boolean savePickerBusy;
     private String transferPath;
     private byte[] exportData;
+
+    @Override
+    protected void onDestroy() {
+        // SDLMain calls finish() when nativeRunMain returns. During Android's
+        // configuration recreation, the replacement reuses this Activity's
+        // token: finishing that token would close the replacement too. Publish
+        // the guard before SDL sends quit and joins the native main thread.
+        configurationTeardown = isChangingConfigurations();
+        final Thread endingThread = mSDLThread;
+        super.onDestroy();
+        // SDLMain clears SDL's static thread reference before its final Java
+        // callback. Join the captured thread so that callback still belongs
+        // to this instance even if SDL's own join observed the cleared field.
+        if (endingThread != null && endingThread != Thread.currentThread()) {
+            boolean interrupted = false;
+            for (;;) {
+                try { endingThread.join(); break; }
+                catch (InterruptedException e) { interrupted = true; }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    @Override
+    public void finish() {
+        if (configurationTeardown) {
+            Log.i("BUGSTAR_LIFE", "preserved replacement activity");
+            return;
+        }
+        super.finish();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // CI's explicit debug request uses the real framework lifecycle on
+        // API 21 as well. A settings database write alone does not do that.
+        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                && intent != null
+                && "org.bugstar.app.RECREATE_FOR_TEST".equals(intent.getAction())) {
+            Log.i("BUGSTAR_LIFE", "activity recreation requested");
+            recreate();
+        }
+    }
 
     // Called by the native game on its own thread. The byte array is an
     // independent snapshot of cartridge SRAM, not a live disk file.
@@ -275,11 +321,11 @@ public class BugstarActivity extends SDLActivity {
         if (hasFocus) { hintFrameRate(); reportSurfaceBounds(); }
     }
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        try { collectCrashFiles(); } catch (Throwable t) { }
-        final String crashes = crashText;
-        final File jv = new File(getFilesDir(), "java_crash.txt");
+    private static boolean crashHandlerInstalled;
+    private static synchronized void installCrashHandler(final File jv) {
+        // Activity recreation shares this process. Keep one handler that owns
+        // only the file path, rather than a chain retaining previous Activities.
+        if (crashHandlerInstalled) return;
         final Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
             @Override public void uncaughtException(Thread t, Throwable e) {
@@ -293,6 +339,14 @@ public class BugstarActivity extends SDLActivity {
                 if (old != null) old.uncaughtException(t, e);
             }
         });
+        crashHandlerInstalled = true;
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        try { collectCrashFiles(); } catch (Throwable t) { }
+        final String crashes = crashText;
+        installCrashHandler(new File(getFilesDir(), "java_crash.txt"));
         // read the previous run's own log BEFORE the new run replaces it: the game reopens bugstar_log.txt with "w" a moment after start
         final String prevGameLog;
         { File dir = getExternalFilesDir(null); if (dir == null) dir = getFilesDir();

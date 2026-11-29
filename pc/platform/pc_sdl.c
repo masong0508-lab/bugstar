@@ -46,6 +46,8 @@ static TPos g_tl[2][TC_N]; static int g_talpha=80, g_t6=1, g_thaptic=1, g_tsnap;
 #ifdef PC_ANDROID
 static unsigned pad_report_epoch;
 static int pad_report_visible;
+static unsigned android_instance;
+static int boot_logged,menu_render_logged;
 #endif
 static int g_touch, g_thide;      // g_touch: the pad exists (1 Android, 2 PC preview with --touch); g_thide: a keyboard or gamepad was used, the pad is hidden until the next touch
 static const char *const tl_key[TC_N]={"dpad","a","b","l","r","sel","sta","menu","c","x","y","z"};
@@ -148,6 +150,8 @@ static int g_paused_focus, g_fast;
 static volatile int g_bg, g_app_save, g_app_resume, g_pace_reset;      // app in the background / save wanted / back in the foreground / start a fresh clock
 
 static int g_first_run, g_size_arg, g_help_first, g_quiet;
+static int platform_ready;
+static long saved_at;
 static void say_toast_ms(const char *s,int ms){ snprintf(toast,sizeof toast,"%s",s); toast_until=SDL_GetTicks64()+ms; }
 static void say_toast(const char *s){ say_toast_ms(s,2000); }
 
@@ -530,9 +534,9 @@ static void text_at(int x, int y, const char *s, uint32_t col){
 static void rect_fill(int x,int y,int w,int h,uint32_t col,int a){ SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_BLEND); SDL_SetRenderDrawColor(ren,(col>>16)&255,(col>>8)&255,col&255,a); SDL_Rect r={x,y,w,h}; SDL_RenderFillRect(ren,&r); }
 
 // ---- the options screen
-enum { P_MAIN, P_VIDEO, P_AUDIO, P_CONTROLS, P_PAD, P_ABOUT, P_ACCESS, P_HELP, P_TOUCH, P_TLEGEND, P_LAN, P_COUNT };
+enum { P_MAIN, P_VIDEO, P_AUDIO, P_CONTROLS, P_PAD, P_ABOUT, P_ACCESS, P_HELP, P_TOUCH, P_TLEGEND, P_LAN, P_LANHELP, P_COUNT };
 typedef struct { int kind; const char *label; int *val; int lo, hi, step; const char *const *names; int action; } Item;   // kind 0 action, 1 choice/toggle, 2 slider
-enum { A_RESUME=1, A_VIDEO, A_AUDIO, A_CONTROLS, A_PAD, A_ABOUT, A_QUIT, A_BACK, A_FULLSCREEN, A_VSYNC, A_RESETKEYS, A_RESETPAD, A_WINSIZE, A_SHOT, A_MAINBACK, A_ACCESS, A_TOUCHEDIT, A_HELP, A_TOUCH, A_TLEGEND, A_TRESET, A_LAN, A_LAN_IP, A_LAN_HOST, A_LAN_JOIN, A_LAN_LEAVE, A_MOBILE_MODE, A_SAVE_EXPORT, A_SAVE_IMPORT, A_SAVE_RECOVERY, A_REBIND=1000 };
+enum { A_RESUME=1, A_VIDEO, A_AUDIO, A_CONTROLS, A_PAD, A_ABOUT, A_QUIT, A_BACK, A_FULLSCREEN, A_VSYNC, A_RESETKEYS, A_RESETPAD, A_WINSIZE, A_SHOT, A_MAINBACK, A_ACCESS, A_TOUCHEDIT, A_HELP, A_TOUCH, A_TLEGEND, A_TRESET, A_LAN, A_LAN_IP, A_LAN_HOST, A_LAN_JOIN, A_LAN_READY, A_LAN_LEAVE, A_LANHELP, A_MOBILE_MODE, A_SAVE_EXPORT, A_SAVE_IMPORT, A_SAVE_RECOVERY, A_REBIND=1000 };
 static const char *const onoff[]={"OFF","ON"}; static const char *const scalenames[]={"CRISP (WHOLE NUMBERS)","SMOOTH (FITS THE WINDOW)"};
 static const char *const tsnames[]={"NORMAL","LARGE","HUGE"}; static const char *const hcnames[]={"OFF","ON"};
 static const char *const shnames[]={"CLASSIC (GBA)","NATIVE","ULTRA"}; static const char *const arnames[]={"OFF","500 SHIPS","2,000 SHIPS","10,000 SHIPS"};
@@ -592,7 +596,7 @@ static void menu_build(Item *it, int *n){
         it[k++]=(Item){1,"PHONE PERFORMANCE",&C.mobile_mode,0,2,1,mobilemodes,A_MOBILE_MODE};
 #endif
         it[k++]=(Item){1,"FULLSCREEN",&C.fullscreen,0,1,1,onoff,A_FULLSCREEN}; it[k++]=(Item){1,"SCALING",&C.scale_mode,0,SM_COUNT-1,1,scalenames,0}; it[k++]=(Item){1,"3D VIEWS",&C.video3d,0,3,1,v3names,0}; it[k++]=(Item){1,"QUALITY",&C.quality,0,3,1,qnames,0}; it[k++]=(Item){1,"SHIPS",&C.ships,0,2,1,shnames,0}; it[k++]=(Item){1,"FAR BATTLE",&C.armada,0,3,1,arnames,0};
-        it[k++]=(Item){1,"VSYNC",&C.vsync,0,1,1,onoff,A_VSYNC}; it[k++]=(Item){1,"MAX DRAW SIZE",&mp_choice,0,6,1,mpnames,0}; it[k++]=(Item){1,"SHOW FPS",&C.show_fps,0,1,1,onoff,0};
+        it[k++]=(Item){1,"VSYNC",&C.vsync,0,1,1,onoff,A_VSYNC}; it[k++]=(Item){1,"MAX DRAW SIZE",&mp_choice,0,6,1,mpnames,0}; it[k++]=(Item){1,"SHOW FRAME RATE",&C.show_fps,0,1,1,onoff,0};
         it[k++]=(Item){1,"PAUSE WHEN UNFOCUSED",&C.pause_unfocus,0,1,1,onoff,0}; it[k++]=(Item){0,"WINDOW SIZE: NEXT",0,0,0,0,0,A_WINSIZE}; it[k++]=(Item){0,"BACK",0,0,0,0,0,A_MAINBACK}; break;
     case P_ACCESS: it[k++]=(Item){1,"MENU TEXT SIZE",&C.textsize,0,2,1,tsnames,0}; it[k++]=(Item){1,"HIGH CONTRAST",&C.contrast,0,1,1,hcnames,0}; it[k++]=(Item){1,"MOUSE PLAYS THE GAME",&C.mouse,0,1,1,onoff,0}; it[k++]=(Item){0,"BACK",0,0,0,0,0,A_MAINBACK}; break;
     case P_AUDIO: it[k++]=(Item){2,"VOLUME",&C.volume,0,100,5,0,0}; it[k++]=(Item){1,"MUTE",&C.mute,0,1,1,onoff,0}; it[k++]=(Item){1,"RUMBLE (GAMEPAD)",&C.rumble,0,1,1,onoff,0}; it[k++]=(Item){0,"BACK",0,0,0,0,0,A_MAINBACK}; break;
@@ -601,14 +605,16 @@ static void menu_build(Item *it, int *n){
     case P_TOUCH: it[k++]=(Item){1,"PAD STYLE",&C.pad_style,0,2,1,padstyles,0}; it[k++]=(Item){1,"PAD BUTTONS",&g_t6,0,1,1,t6names,0}; it[k++]=(Item){2,"OPACITY",&g_talpha,10,100,5,0,0}; it[k++]=(Item){1,"HAPTICS",&g_thaptic,0,1,1,onoff,0};
         it[k++]=(Item){0,"MOVE AND RESIZE BUTTONS",0,0,0,0,0,A_TOUCHEDIT}; it[k++]=(Item){0,"BUTTON LEGEND",0,0,0,0,0,A_TLEGEND}; it[k++]=(Item){0,"RESET LAYOUT",0,0,0,0,0,A_TRESET}; it[k++]=(Item){0,"BACK",0,0,0,0,0,A_MAINBACK}; break;
     case P_LAN:
-        it[k++]=(Item){1,"MATCH TYPE",&lan_ui_coop,0,1,1,lan_modes,0};
-        it[k++]=(Item){1,"UDP PORT",&lan_ui_port,0,2,1,lan_ports,0};
-        it[k++]=(Item){0,"JOIN ADDRESS",0,0,0,0,0,A_LAN_IP};
-        it[k++]=(Item){0,"HOST MATCH",0,0,0,0,0,A_LAN_HOST};
-        it[k++]=(Item){0,"JOIN MATCH",0,0,0,0,0,A_LAN_JOIN};
-        it[k++]=(Item){0,"LEAVE MATCH",0,0,0,0,0,A_LAN_LEAVE};
+        it[k++]=(Item){1,"GAME MODE",&lan_ui_coop,0,1,1,lan_modes,0};
+        it[k++]=(Item){1,"NETWORK PORT",&lan_ui_port,0,2,1,lan_ports,0};
+        it[k++]=(Item){0,"HOST IP ADDRESS",0,0,0,0,0,A_LAN_IP};
+        it[k++]=(Item){0,"CREATE GAME",0,0,0,0,0,A_LAN_HOST};
+        it[k++]=(Item){0,"JOIN FRIEND",0,0,0,0,0,A_LAN_JOIN};
+        it[k++]=(Item){0,pc_mp_local_ready()?"NOT READY ANYMORE":"I AM READY",0,0,0,0,0,A_LAN_READY};
+        it[k++]=(Item){0,"DISCONNECT",0,0,0,0,0,A_LAN_LEAVE};
+        it[k++]=(Item){0,"HOW THE CO-OP MISSION WORKS",0,0,0,0,0,A_LANHELP};
         it[k++]=(Item){0,"BACK",0,0,0,0,0,A_MAINBACK};break;
-    case P_ABOUT: case P_HELP: case P_TLEGEND: it[k++]=(Item){0,"BACK",0,0,0,0,0,A_MAINBACK}; break;
+    case P_ABOUT: case P_HELP: case P_TLEGEND: case P_LANHELP: it[k++]=(Item){0,"BACK",0,0,0,0,0,A_MAINBACK}; break;
     }
     *n=k;
 }
@@ -636,7 +642,8 @@ static void menu_do(int act){
         break;
 #endif
     case A_LAN: menu_page=P_LAN;menu_sel=0;break;
-    case A_LAN_IP: lan_ip_edit=1;SDL_StartTextInput();say_toast("TYPE IPv4 ADDRESS - ENTER TO FINISH");break;
+    case A_LANHELP: menu_page=P_LANHELP;menu_sel=0;break;
+    case A_LAN_IP: lan_ip_edit=1;SDL_StartTextInput();say_toast("TYPE FRIEND'S HOST IP - ENTER TO FINISH");break;
     case A_LAN_HOST: case A_LAN_JOIN:{
         if(pc_mp_role()){say_toast("LEAVE CURRENT LAN MATCH FIRST");break;}
         if(act==A_LAN_JOIN && !lan_valid_ip(lan_ui_ip)){
@@ -645,14 +652,24 @@ static void menu_do(int act){
         int ok=act==A_LAN_HOST?pc_mp_host((uint16_t)lan_port_num()):
                pc_mp_join(lan_ui_ip,(uint16_t)lan_port_num());
         if(ok){pc_mp_set_coop(lan_ui_coop);
-            say_toast(act==A_LAN_HOST?"HOST READY - ENTER SAME STAR SPACE":"JOINING - ENTER SAME STAR SPACE");
+            say_toast(act==A_LAN_HOST?"GAME CREATED - SELECT I AM READY":"CONNECTING TO FRIEND - SELECT I AM READY");
         }else say_toast("LAN SOCKET FAILED - CHECK ADDRESS/PORT");
         break;
     }
-    case A_LAN_LEAVE: pc_mp_close();say_toast("LAN LEFT - SOLO GAME UNCHANGED");break;
+    case A_LAN_READY:
+        if(!pc_mp_role()){say_toast("CREATE OR JOIN A GAME FIRST");break;}
+        pc_mp_set_ready(!pc_mp_local_ready());
+        say_toast(pc_mp_local_ready()?"YOU ARE READY - WAIT FOR FRIEND":
+                                 "YOU ARE NOT READY - MISSION PAUSED");
+        break;
+    case A_LAN_LEAVE: pc_mp_close();say_toast("DISCONNECTED - SINGLE PLAYER RESUMED");break;
     case A_VIDEO: menu_page=P_VIDEO; menu_sel=0; break; case A_AUDIO: menu_page=P_AUDIO; menu_sel=0; break; case A_ACCESS: menu_page=P_ACCESS; menu_sel=0; break;
     case A_CONTROLS: menu_page=P_CONTROLS; menu_sel=0; break; case A_PAD: menu_page=P_PAD; menu_sel=0; break; case A_ABOUT: menu_page=P_ABOUT; menu_sel=0; break; case A_HELP: menu_page=P_HELP; menu_sel=0; break;
-    case A_MAINBACK: if(menu_page==P_TLEGEND){ menu_page=P_TOUCH; menu_sel=0; } else { menu_page=P_MAIN; menu_sel=0; } cfg_save(); break;
+    case A_MAINBACK:
+        if(menu_page==P_TLEGEND)menu_page=P_TOUCH;
+        else if(menu_page==P_LANHELP)menu_page=P_LAN;
+        else menu_page=P_MAIN;
+        menu_sel=0;cfg_save();break;
     case A_TOUCH: menu_page=P_TOUCH; menu_sel=0; break; case A_TLEGEND: menu_page=P_TLEGEND; menu_sel=0; break; case A_TOUCHEDIT: ted_open(); break;
     case A_TRESET: memset(g_tl,0,sizeof g_tl); g_talpha=80; say_toast("TOUCH PAD RESET"); break;
     case A_QUIT: cfg_save(); pc_quit_now(); break;
@@ -673,6 +690,20 @@ static const char *const *help_lines(void){       // (each line fits the narrowe
     static const char *const ln[]={"ARROWS OR WASD: MOVE AND TURN","X OR SPACE: A     Z OR K: B","Q: L      E: R","ENTER: START   BACKSPACE: SELECT","","ESC: THIS MENU   F11: FULLSCREEN","F12: SCREENSHOT   F3: FPS","","VIDEO > 3D VIEWS: CLASSIC IS THE","GBA LOOK - NATIVE AND ULTRA ARE","SHARP AT ANY WINDOW SIZE","A GAMEPAD WORKS: BACK+START=MENU",0};
     static const char *const simple_help[]={"WELCOME TO BUGSTAR!","TAP PLAY BELOW TO BEGIN.","D-PAD: MOVE AND TURN","A: ACTION / CONFIRM","B: USE ITEM / BACK","L AND R: SHOULDER BUTTONS","SEL: SPELLS / CAMERA","START: GAME MENU","MODE OR MENU: PHONE OPTIONS","","TAP SETTINGS TO CHANGE THEM.","LEFT HALF DECREASES; RIGHT INCREASES.","PREV / NEXT SHOW MORE SETTINGS.","TOUCH PAD: MOVE OR RESIZE BUTTONS.","VIDEO: BATTERY MODE FOR SLOW PHONES.","THE GAME SAVES BY ITSELF.",0};
     static const char *const simple_legend[]={"SIMPLE PAD = GAME BUTTON NAMES","D-PAD: MOVE / STEER","A: ACTION / CONFIRM","B: USE ITEM / BACK","L AND R: SHOULDER BUTTONS","SEL: SELECT","START: GAME MENU","MODE OR MENU: PHONE OPTIONS","BUTTONS CAN BE MOVED OR RESIZED.",0};
+    static const char *const ml[]={
+        "CREATE GAME ON ONE DEVICE",
+        "JOIN FRIEND ON THE OTHER",
+        "USE THE SAME STAR IN 3D SPACE",
+        "BOTH PLAYERS CHOOSE I AM READY",
+        "",
+        "CO-OP: DEFEAT THE RAIDER",
+        "WAVES 2-3 ALSO HAVE A DRONE",
+        "LASER HITS = SUCCESSFUL SHOTS",
+        "P1/P2 HEALTH = MISSION ONLY",
+        "SHIELD/HULL = YOUR REAL SHIP",
+        "FINISH THREE WAVES TO WIN",0
+    };
+    if(menu_page==P_LANHELP)return ml;
     if(menu_page==P_TLEGEND) return g_touch&&simple_pad()?simple_legend:lg;
     if(g_touch) return simple_pad()?simple_help:tp;
     return ln; }
@@ -719,13 +750,13 @@ static void touch_menu_draw(void){
     int w=dw_,h=dh_;
     if(w<=0||h<=0)return;
     Item it[24];int n;menu_build(it,&n);
-    static const char *const title[]={"BUGSTAR OPTIONS","VIDEO","AUDIO","KEYBOARD","GAMEPAD","ABOUT","ACCESSIBILITY","HOW TO PLAY","TOUCH PAD","BUTTON LEGEND","MULTIPLAYER LAN"};
+    static const char *const title[]={"BUGSTAR OPTIONS","VIDEO","AUDIO","KEYBOARD","GAMEPAD","ABOUT","ACCESSIBILITY","HOW TO PLAY","TOUCH PAD","BUTTON LEGEND","MULTIPLAYER LAN","MULTIPLAYER GUIDE"};
     static const char *const about[]={"BUGSTAR","NATIVE GAME AND GBA CAMPAIGN","SAVES AND SETTINGS ARE IN","THE APP'S PRIVATE DATA FOLDER.","GAMEPAD: BACK + START = MENU",0};
     if(tm_page!=menu_page){tm_info_first=0;tm_page=menu_page;}
     tm_geo=touch_menu_geometry(w,h,C.textsize);tm_w=w;tm_h=h;gs_=tm_geo.gs;
     int m=tm_geo.margin,rh=tm_geo.row,rows=tm_geo.rows,head=tm_geo.header,foot=tm_geo.footer;
     const char *const *ln=menu_page==P_ABOUT?about:help_lines();
-    tm_is_info=menu_page==P_HELP||menu_page==P_TLEGEND||menu_page==P_ABOUT;
+    tm_is_info=menu_page==P_HELP||menu_page==P_TLEGEND||menu_page==P_ABOUT||menu_page==P_LANHELP;
     // Wrap help text at words to keep readable lines on narrow windows.
     char info[64][80];int ni=0,limit=(w-4*m)/(4*gs_);
     if(limit<1)limit=1;if(limit>79)limit=79;
@@ -741,7 +772,13 @@ static void touch_menu_draw(void){
     rect_fill(0,0,w,h,0x080D20,255); // the touch menu is opaque
     rect_fill(0,0,w,head,0x152342,255);
     tm_fit(m,m,w-2*m,title[menu_page],0xFFD23C);
-    if(menu_page==P_LAN){char st[60];int role=pc_mp_role();snprintf(st,sizeof st,"%s %s",role==1?"HOST":role==2?"JOIN":"OFFLINE",pc_mp_connected()?"CONNECTED":role?"WAITING":"");tm_fit(w/2,m,w/2-m,st,0xA0FFB0);}
+    if(menu_page==P_LAN){
+        const char *st=pc_mp_reconnecting()?"RECONNECTING":
+            pc_mp_both_confirmed()?"BOTH READY":
+            pc_mp_peer_ready()?"FRIEND READY":
+            pc_mp_connected()?"CONNECTED":pc_mp_role()?"WAITING":"OFFLINE";
+        tm_fit(w/2,m,w/2-m,st,0xA0FFB0);
+    }
     for(int i=tm_first;i<tm_total&&i<tm_first+rows;i++){
         int y=head+(i-tm_first)*rh;
         if(tm_is_info){tm_fit(2*m,y+rh/2-3*gs_,w-4*m,info[i],0xE8EEFF);continue;}
@@ -771,9 +808,10 @@ static void touch_menu_draw(void){
         int tw=text_w(keys[i]);tm_fit(x+(ww>tw?(ww-tw)/2:gs_),fy+(foot-6*gs_)/2,ww-gs_,keys[i],enabled?0xFFFFFF:0x7788A0);
     }
 #ifdef PC_ANDROID
-    {static int page=-1,lw,lh,lf=-1,lr=-1;if(page!=menu_page||lw!=w||lh!=h||lf!=tm_first||lr!=rows){
+    {static unsigned instance;static int page=-1,lw,lh,lf=-1,lr=-1;if(instance!=android_instance||page!=menu_page||lw!=w||lh!=h||lf!=tm_first||lr!=rows){
+      instance=android_instance;
       page=menu_page;lw=w;lh=h;lf=tm_first;lr=rows;
-      __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_UI","touch menu page=%d w=%d h=%d header=%d row=%d footer=%d first=%d rows=%d",page,w,h,head,rh,foot,tm_first,rows);}}
+      __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_UI","touch menu page=%d w=%d h=%d header=%d row=%d footer=%d first=%d rows=%d instance=%u",page,w,h,head,rh,foot,tm_first,rows,android_instance);}}
 #endif
 }
 static void touch_menu_input(int x,int y){
@@ -782,7 +820,7 @@ static void touch_menu_input(int x,int y){
     int hit=touch_menu_hit(tm_geo,tm_w,tm_h,tm_first,tm_total,x,y);
     if(hit==TM_NONE)return;
 #ifdef PC_ANDROID
-    __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_UI","touch menu action page=%d hit=%d",menu_page,hit);
+    __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_UI","touch menu action page=%d hit=%d instance=%u",menu_page,hit,android_instance);
 #endif
     if(hit==TM_BACK){
         if(menu_wait){menu_wait=0;return;}
@@ -805,13 +843,32 @@ static void menu_draw(void){
     if(g_touch){ touch_menu_draw(); return; }
     int dw=dw_, dh=dh_; gs_=(dw<dh?dw:dh)/140;      /* patch 39: portrait sizes the text by the narrow side */ if(gs_<2) gs_=2; if(gs_>12) gs_=12; if(C.textsize){ int g2=(dw<dh?dw:dh)/(C.textsize==1?100:75); if(g2>gs_) gs_=g2; if(gs_>16) gs_=16; }
     int hc=C.contrast; rect_fill(0,0,dw,dh,0x000000,hc?200:150);
-    static const char *const titles[]={"BUGSTAR PC","VIDEO","AUDIO","KEYBOARD","GAMEPAD","ABOUT","ACCESSIBILITY","HOW TO PLAY","TOUCH PAD","BUTTON LEGEND","MULTIPLAYER LAN"};
+    static const char *const titles[]={"BUGSTAR PC","VIDEO","AUDIO","KEYBOARD","GAMEPAD","ABOUT","ACCESSIBILITY","HOW TO PLAY","TOUCH PAD","BUTTON LEGEND","MULTIPLAYER LAN","MULTIPLAYER GUIDE"};
     Item it[24]; int n; menu_build(it,&n);
-    int lh=9*gs_, pw=text_w(C.textsize?"MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM":"MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM"); if(pw>dw-4*gs_) pw=dw-4*gs_; int ph=(n+3)*lh+2*gs_*4; if(menu_page==P_LAN) ph+=4*lh; if(menu_page==P_ABOUT) ph=14*lh; if(menu_page==P_HELP||menu_page==P_TLEGEND){ int nl=0; while(help_lines()[nl]) nl++; ph=(nl+5)*lh; }
+    /* Keep ALL menu items and Ready/connection explanations on screen
+     * even on narrow Android portrait and large-text accessibility modes.
+     * Scale the UI font only as far as needed; never crop invisible controls.
+     * No allocations or extra frames are introduced by this small loop. */
+    int lh,ph,pw;
+    do {
+        lh=9*gs_;
+        ph=(n+3)*lh+2*gs_*4;
+        if(menu_page==P_LAN)ph+=4*lh;
+        if(menu_page==P_ABOUT)ph=14*lh;
+        if(menu_page==P_HELP||menu_page==P_TLEGEND||menu_page==P_LANHELP){
+            int nl=0;while(help_lines()[nl])nl++;
+            ph=(nl+5)*lh;
+        }
+        if(ph<=dh-4 || gs_<=1)break;
+        gs_--;
+    } while(1);
+    pw=text_w(C.textsize?"MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM":
+             "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM");
+    if(pw>dw-4*gs_)pw=dw-4*gs_;
     int x0=(dw-pw)/2, y0=(dh-ph)/2; rect_fill(x0,y0,pw,ph,hc?0x000000:0x0B1030,hc?255:235); rect_fill(x0,y0,pw,gs_,0xFFD23C,255); rect_fill(x0,y0+ph-gs_,pw,gs_,0xFFD23C,255);
     text_at(x0+4*gs_,y0+3*gs_,titles[menu_page],0xFFD23C);
-    int y=y0+3*gs_+lh*3/2; m_x0=x0; m_pw=pw; m_lh=lh; m_y1=y; m_n=(menu_page==P_ABOUT||menu_page==P_HELP||menu_page==P_TLEGEND)?0:n; m_gs=gs_;
-    if(menu_page==P_HELP||menu_page==P_TLEGEND){       // the short tutorial: shown by itself on the first start, and under HOW TO PLAY in the options
+    int y=y0+3*gs_+lh*3/2; m_x0=x0; m_pw=pw; m_lh=lh; m_y1=y; m_n=(menu_page==P_ABOUT||menu_page==P_HELP||menu_page==P_TLEGEND||menu_page==P_LANHELP)?0:n; m_gs=gs_;
+    if(menu_page==P_HELP||menu_page==P_TLEGEND||menu_page==P_LANHELP){       // the short tutorial: shown by itself on the first start, and under HOW TO PLAY in the options
         char b[200]; const char *const *ln=help_lines();
         for(int i=0;ln[i];i++){ snprintf(b,sizeof b,"%s",ln[i]); int maxc=(pw-8*gs_)/(4*gs_); if((int)strlen(b)>maxc){ b[maxc]=0; } text_at(x0+4*gs_,y,b,0xCCD4FF); y+=lh; }
         y+=lh/2; text_at(x0+4*gs_,y,"> OK (ENTER OR A)",0xFFFFFF); return; }
@@ -833,13 +890,23 @@ static void menu_draw(void){
     if(menu_page==P_PAD){ text_at(x0+4*gs_,y0+ph-lh-gs_,"ENTER THEN PRESS A BUTTON ON THE PAD",0x8890C8); }
     if(menu_page==P_LAN){
         char msg[90];int role=pc_mp_role();
-        snprintf(msg,sizeof msg,"IP %s%s",lan_ui_ip,lan_ip_edit?"  [EDIT]":"");
+        snprintf(msg,sizeof msg,"FRIEND'S HOST IP: %s%s",lan_ui_ip,lan_ip_edit?"  [EDIT]":"");
         text_at(x0+4*gs_,y0+ph-4*lh,msg,0xFFD23C);
-        snprintf(msg,sizeof msg,"%s %s  UDP %u",role==1?"HOST":role==2?"JOIN":"OFFLINE",
-                 pc_mp_connected()?"CONNECTED":role?"WAITING":"",lan_port_num());
+        snprintf(msg,sizeof msg,"%s  %s  PORT %u",
+                 role==1?"YOU ARE HOST":role==2?"YOU JOINED":"NOT CONNECTED",
+                 pc_mp_reconnecting()?"RECONNECTING":
+                 pc_mp_both_confirmed()?"BOTH READY":
+                 pc_mp_connected()?"FRIEND CONNECTED":
+                 role?"WAITING FOR FRIEND":"",lan_port_num());
         text_at(x0+4*gs_,y0+ph-3*lh,msg,0xA0FFB0);
-        text_at(x0+4*gs_,y0+ph-2*lh,"SAME STAR + 3D SPACE REQUIRED",0xCBD5FF);
-        text_at(x0+4*gs_,y0+ph-lh,"TRUSTED LAN ONLY - DO NOT PORT-FORWARD",0xE8D890);
+        snprintf(msg,sizeof msg,"YOU: %s   FRIEND: %s",
+                 pc_mp_local_ready()?"READY":"NOT READY",
+                 pc_mp_peer_ready()?"READY":"NOT READY");
+        text_at(x0+4*gs_,y0+ph-2*lh,msg,0xCBD5FF);
+        text_at(x0+4*gs_,y0+ph-lh,
+                role && !pc_mp_space_ready()?"ENTER SPACE FLIGHT ON BOTH DEVICES":
+                pc_mp_both_confirmed()?"BOTH READY - CLOSE MENU TO PLAY":
+                "FRIEND MUST JOIN AND CONFIRM READY",0xE8D890);
     }
 }
 static void menu_key(SDL_Keycode k, SDL_Scancode sc){
@@ -856,7 +923,11 @@ static void menu_key(SDL_Keycode k, SDL_Scancode sc){
     if(menu_wait==2) return;
     Item it[24]; int n; menu_build(it,&n);
     if(g_help_first && menu_page==P_HELP && (k==SDLK_ESCAPE||k==SDLK_F1||k==SDLK_RETURN||k==SDLK_KP_ENTER||k==SDLK_SPACE)){ g_help_first=0; menu_open=0; cfg_save(); return; }      // the first-start tutorial: any of these starts the game
-    if(k==SDLK_ESCAPE||k==SDLK_F1){ if(menu_page==P_MAIN){ menu_open=0; cfg_save(); } else { menu_page=P_MAIN; menu_sel=0; cfg_save(); } return; }
+    if(k==SDLK_ESCAPE||k==SDLK_F1){
+        if(menu_page==P_MAIN)menu_open=0;
+        else menu_page=menu_page==P_LANHELP?P_LAN:P_MAIN;
+        menu_sel=0;cfg_save();return;
+    }
     if(k==SDLK_UP){ menu_sel=(menu_sel+n-1)%n; return; } if(k==SDLK_DOWN){ menu_sel=(menu_sel+1)%n; return; }
     Item *s=&it[menu_sel];
     if(k==SDLK_LEFT||k==SDLK_RIGHT){ int d=k==SDLK_LEFT?-1:1;
@@ -922,11 +993,11 @@ static void present_game(int with_overlay){
         SDL_SetRenderDrawColor(ren,8,13,32,255);SDL_RenderClear(ren);
     }
 #ifdef PC_ANDROID
-    {static int was_ui;if(ui_only&&!was_ui)__android_log_print(ANDROID_LOG_INFO,"BUGSTAR_RENDER","opaque menu: game composition bypassed");was_ui=ui_only;}
+    if(ui_only&&!menu_render_logged)__android_log_print(ANDROID_LOG_INFO,"BUGSTAR_RENDER","opaque menu: game composition bypassed");menu_render_logged=ui_only;
 #endif
     gs_=dh_/180; if(gs_<2) gs_=2; if(gs_>10) gs_=10;
     if(with_overlay){
-        if(C.show_fps&&!ui_only){ char b[56]; static const char *const qn[]={"","LOW","MEDIUM","HIGH"}; char qb[24]=""; if(pc_q_auto()) snprintf(qb,sizeof qb,"  AUTO %s",qn[pc_q_cur()&3]); snprintf(b,sizeof b,"%.0f FPS / %.0f TICK  %dX%d%s",fps_show,tick_show,W,H,qb); rect_fill(gs_,gs_,text_w(b)+2*gs_,8*gs_,0,160); text_at(2*gs_,2*gs_,b,0x60FF80); }
+        if(C.show_fps&&!ui_only){ char b[100]; static const char *const qn[]={"","LOW","MEDIUM","HIGH"}; char qb[24]=""; if(pc_q_auto()) snprintf(qb,sizeof qb,"  AUTO %s",qn[pc_q_cur()&3]); snprintf(b,sizeof b,"FRAME RATE: %.0f FRAMES/SEC  %.0f TICKS/SEC  %dX%d%s",fps_show,tick_show,W,H,qb); rect_fill(gs_,gs_,text_w(b)+2*gs_,8*gs_,0,160); text_at(2*gs_,2*gs_,b,0x60FF80); }
         if(menu_open) menu_draw();
         // In an opaque menu, keep feedback visible above the footer.
         if(toast[0] && SDL_GetTicks64()<toast_until){
@@ -942,6 +1013,26 @@ static void present_game(int with_overlay){
         }
         touch_draw();
         if(g_paused_focus && !menu_open){ rect_fill(0,0,dw_,dh_,0,120); gs_*=2; const char *s="PAUSED"; text_at((dw_-text_w(s))/2,dh_/2-3*gs_,s,0xFFFFFF); }
+    }
+    /* Live two-instance co-op acceptance: capture the ACTUAL rendered victory
+     * on each SDL peer the first time its authoritative mission clears. */
+    { static int clear_shot_done;
+      static unsigned victory_presents;
+      /* 3 displayed frames after a real 3D overlay draw, not merely a UDP
+       * state transition; the display buffer may lag the simulation. */
+      if(!pc_mp_coop_complete())victory_presents=0;
+      else if(victory_presents<3u)victory_presents++;
+      if(!clear_shot_done && victory_presents>=3u){
+        const char *p=getenv("BUGSTAR_LAN_CLEAR_SHOT");
+        if(p && *p){
+            SDL_Surface *s=SDL_CreateRGBSurfaceWithFormat(0,dw_,dh_,32,SDL_PIXELFORMAT_ARGB8888);
+            if(s && SDL_RenderReadPixels(ren,NULL,SDL_PIXELFORMAT_ARGB8888,s->pixels,s->pitch)==0 &&
+               plat_write_png(p,s->pixels,dw_,dh_))
+                fprintf(stderr,"lan: graphical mission complete -> %s\n",p);
+            if(s)SDL_FreeSurface(s);
+            clear_shot_done=1;
+        }
+      }
     }
     if(shot_pending){
         shot_pending=0;char p[1200],ts[64]="capture";time_t t=time(0);struct tm *tm=localtime(&t);
@@ -972,7 +1063,7 @@ static void present_game(int with_overlay){
     SDL_RenderPresent(ren);
     if(!menu_open&&!g_paused_focus&&!g_bg)present_n++;
 #ifdef PC_ANDROID
-    { static int boot_logged; if(!boot_logged&&!ui_only){ boot_logged=1; __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_BOOT","first rendered game frame %dx%d",W,H); } }
+    if(!boot_logged&&!ui_only){ boot_logged=1; __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_BOOT","first rendered game frame %dx%d instance=%u",W,H,android_instance); }
 #endif
     sim_vsync();
 }
@@ -1193,7 +1284,7 @@ static void touch_draw(void){
     TGeo g[TC_N];tl_geo(g);int i=g_t6?TC_SEL:TC_MENU;
     if(!pad_report_visible||lw!=dw_||lh!=dh_||lx!=g[i].cx||ly!=g[i].cy){
         pad_report_visible=1;lw=dw_;lh=dh_;lx=g[i].cx;ly=g[i].cy;
-        __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_PAD","mode w=%d h=%d x=%d y=%d epoch=%u",lw,lh,lx,ly,++pad_report_epoch);
+        __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_PAD","mode w=%d h=%d x=%d y=%d epoch=%u instance=%u",lw,lh,lx,ly,++pad_report_epoch,android_instance);
     }
 #endif
 }
@@ -1343,9 +1434,9 @@ static void rumble_frame(void){
 // ---- the app's life cycle (Android: home button, another app, screen off; also SDL_APP_TERMINATING). In the background the game does not step and makes no sound; coming back
 // starts a fresh clock (g_pace_reset): the minutes it was away are not played catch-up. The save is flushed on the game's own thread (g_app_save, in pump_events).
 static void touch_release_all(void);
-static void app_background(void){ g_bg=1; g_app_save=1; touch_release_all(); audio_suspend();
+static void app_background(void){ pc_mp_suspend(); g_bg=1; g_app_save=1; touch_release_all(); audio_suspend();
 #ifdef PC_ANDROID
-    __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_LIFE","background pause");
+    __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_LIFE","background pause instance=%u",android_instance);
 #endif
 }
 static void app_foreground(void){
@@ -1353,7 +1444,7 @@ static void app_foreground(void){
     g_bg=0; g_app_resume=0; g_pace_reset=1; memset(kst,0,sizeof kst); touch_release_all();
 #ifdef PC_ANDROID
     pad_report_visible=0;
-    __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_LIFE","foreground resume");
+    __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_LIFE","foreground resume instance=%u",android_instance);
 #endif
     // The paused-loop exit resumes audio after all pause causes clear.
 }
@@ -1454,8 +1545,8 @@ static void pump_events(void){
 // ---- test hook (BUGSTAR_EVENTS=file): events pushed into SDL's own queue (dummy video driver works), to test keyboard, mouse, gamepad, Esc options, F11, F12, rebinding.
 //   each line: "<pumps to wait> <command>"; commands: key down|up NAME | pad attach | pad button NAME 0|1 | pad axis NAME VALUE | mouse X Y | click L|R 0|1 | wheel N | dump | quit
 static FILE *inj_f; static int inj_wait=-1, inj_mx, inj_my; static char inj_cmd[200]; static int inj_vid=-1; static int inj_init;
-static void inj_dump(void){ fprintf(stderr,"EV dump: menu=%d page=%d sel=%d wait=%d fs=%d keys=%03x mouse=%d,%d b=%d pad=%s vol=%d shots=%d kb_A=%s/%s pad_A=%s lan_role=%d lan_connected=%d lan_coop=%d\n",menu_open,menu_page,menu_sel,menu_wait,C.fullscreen,g_lastkeys,pc_mouse_x,pc_mouse_y,pc_mouse_b,pad?"yes":"no",C.volume,
-    (int)(shot_pending),C.kb[0][0]?SDL_GetScancodeName(C.kb[0][0]):"-",C.kb[0][1]?SDL_GetScancodeName(C.kb[0][1]):"-",SDL_GameControllerGetStringForButton(C.pad[0]),pc_mp_role(),pc_mp_connected(),pc_mp_coop_mode()); }
+static void inj_dump(void){ fprintf(stderr,"EV dump: menu=%d page=%d sel=%d wait=%d fs=%d keys=%03x mouse=%d,%d b=%d pad=%s vol=%d shots=%d kb_A=%s/%s pad_A=%s lan_role=%d lan_connected=%d lan_coop=%d lan_ready=%d lan_peer_ready=%d lan_live=%d\n",menu_open,menu_page,menu_sel,menu_wait,C.fullscreen,g_lastkeys,pc_mouse_x,pc_mouse_y,pc_mouse_b,pad?"yes":"no",C.volume,
+    (int)(shot_pending),C.kb[0][0]?SDL_GetScancodeName(C.kb[0][0]):"-",C.kb[0][1]?SDL_GetScancodeName(C.kb[0][1]):"-",SDL_GameControllerGetStringForButton(C.pad[0]),pc_mp_role(),pc_mp_connected(),pc_mp_coop_mode(),pc_mp_local_ready(),pc_mp_peer_ready(),pc_mp_match_ready()); }
 static void inject_step(void){
     if(!inj_init){ inj_init=1; const char *e=getenv("BUGSTAR_EVENTS"); if(e&&*e) inj_f=fopen(e,"r"); }
     if(!inj_f) return;
@@ -1483,6 +1574,12 @@ static void inject_step(void){
     }
     else if(!strncmp(inj_cmd,"shot ",5)){ static char sp[600]; snprintf(sp,sizeof sp,"%s",inj_cmd+5); size_t n=strlen(sp); while(n&&(sp[n-1]=='\n'||sp[n-1]==' ')) sp[--n]=0; g_autoshot_path=sp; g_autoshot_frame=0; }      // take a window shot at the next frame
     else if(sscanf(inj_cmd,"wheel %d",&k)==1){ e.type=SDL_MOUSEWHEEL; e.wheel.y=k; SDL_PushEvent(&e); }
+    else if(!strncmp(inj_cmd,"wait-lan-ready",14)){
+        if(!pc_mp_both_confirmed())inj_wait=0;
+    }
+    else if(!strncmp(inj_cmd,"wait-lan-live",13)){
+        if(!pc_mp_match_ready())inj_wait=0;
+    }
     else if(!strncmp(inj_cmd,"dump",4)) inj_dump();
     else if(!strncmp(inj_cmd,"quit",4)){ pc_quit_now(); }
     (void)b; (void)c;
@@ -1502,12 +1599,9 @@ static void fakepad_frame(long fr){
     #endif
 }
 // ------------------------------------------------------------------------------------------------ the frame (patch 43: GBA-exact pacing)
-// The game steps once per vblank of the real GBA: 16777216 Hz / 280896 cycles = 59.7275 frames a second. Nothing else may set that speed: not the monitor (60, 75, 90, 120, 144,
-// 165 Hz), not vsync, not the window, not the audio buffer, not how fast the PC or the phone is. The game steps from a fixed-timestep accumulator on the monotonic clock:
-//   g_due is when the current frame should end. Every frame it moves on by exactly one GBA frame (a fraction of a tick, carried), never "to now".
-//   Early: wait for it (sleep, then spin the last bit, so a 1 ms timer does not make the frames uneven). Late by up to PACE_MAX_LAG frames: do not wait, catch up.
-//   Later than that (a drag of the window, a long load, the phone's sleep): drop the lost time (resync: the late frame begins now). The game never runs at double speed to make it up.
-// The picture is shown once per game frame; on a 144 Hz screen with vsync the show waits for the screen, but that wait is inside the frame budget, not added to it.
+// The emulated GBA advances at 16777216 / 280896 Hz. Each VBlank waits until
+// its next scheduled boundary. Rendering, input and audio consume that
+// budget. Timing jitter is bounded, and a long stall starts a fresh clock.
 #define GBA_FRAME_SECONDS (280896.0/16777216.0)
 #define PACE_MAX_LAG 4
 static double g_due, g_slack_ms; static unsigned long g_resyncs, g_catchups, g_waits;
@@ -1549,6 +1643,27 @@ static void sim_stall(long fr){            // test hook BUGSTAR_SIM_STALL=frame:
     for(int i=0;i<n;i++) if(at[i]==fr) SDL_Delay((Uint32)ms[i]);
 }
 static void pace_stats(void){ if(getenv("BUGSTAR_PACELOG")) fprintf(stderr,"pace: frames %ld resyncs %lu catchups %lu waits %lu audio skips %lu pads %lu slack %.2f ms underruns %lu\n",pc_frames(),g_resyncs,g_catchups,g_waits,a_skips,a_pads,g_slack_ms,audio_underruns()); }
+/* Keep a fractional GBA-frame schedule, but never repay a stalled frame
+ * all at once. A quarter-period jitter allowance leaves at least 12.56 ms
+ * between consecutive normal-speed VBlanks even if a thread wakes late. */
+static int g_frame_late;
+void plat_wait_vblank(void){
+    static double last_boundary;
+    double now=now_ticks(), period=pace_period(), due=g_due+period;
+    double earliest=last_boundary+0.75*period;
+    if(due<earliest)due=earliest;
+    g_frame_late=0;
+    if(!g_fast){
+        if(now<due){g_waits++;wait_until(due);}
+        else{
+            g_catchups++;
+            g_frame_late=now-due>period;
+            if(now-due>PACE_MAX_LAG*period)g_resyncs++;
+        }
+    }
+    last_boundary=now_ticks();
+    g_due=g_fast || last_boundary-due>period ? last_boundary : due;
+}
 void plat_frame(void){
     long fr=pc_frames(); { static const int an[4]={0,500,2000,10000};
         int ships=C.ships,armada=an[C.armada];
@@ -1559,11 +1674,7 @@ void plat_frame(void){
         if(!getenv("PC_SHIPS")) pc_ships_mode=ships; if(!getenv("PC_ARMADA")) pc_armada_n=armada;
     }
     audio_frame();
-    double period=pace_period(), now=now_ticks();
-    // g_due is when THIS frame should have begun (= when the last one ended). A frame that arrives more than PACE_MAX_LAG frames late starts a fresh clock: the lost time is dropped.
-    if(!g_fast && now-g_due > PACE_MAX_LAG*period){ g_due=now; g_resyncs++; }
-    int late = now - g_due > period;                          // already more than a whole frame behind: do not spend time showing this one
-    int draw=g_fast ? (fr&15)==0 : (!late || (fr&7)==0);
+    int draw=g_fast ? (fr&15)==0 : (!g_frame_late || (fr&7)==0);
 #ifdef PC_ANDROID
     // Only presentation is skipped. Input, audio, timers and world ticks
     // still execute once per fixed GBA frame. Menus always remain responsive.
@@ -1571,12 +1682,6 @@ void plat_frame(void){
 #endif
     if(draw||shot_pending)present_game(1);
     fps_n++; { uint64_t n=SDL_GetPerformanceCounter(); if(n-fps_t0>=t_freq){ tick_show=fps_n*(double)t_freq/(double)(n-fps_t0); fps_show=present_n*(double)t_freq/(double)(n-fps_t0); fps_n=present_n=0; fps_t0=n; } }
-    // ---- pace: never repay missed display time with a burst of faster gameplay
-    g_due += period;
-    now=now_ticks();
-    if(g_fast) g_due=now;                                      // only the explicit --fast diagnostic bypasses the limiter
-    else if(now>g_due){ g_catchups++; g_due=now; }            // drop missed time, do not run rapid catch-up simulation ticks
-    else { g_waits++; wait_until(g_due); }
     sim_stall(fr);
     pc_mp_frame((uint32_t)fr);   // nonblocking LAN ship snapshots; no effect without --lan-host/join
     pump_events();
@@ -1586,6 +1691,7 @@ void plat_frame(void){
 #endif
     while(menu_open || g_paused_focus || g_bg){                // paused: game simulation does not step
         was_paused=1; audio_suspend(); uint64_t t0=SDL_GetPerformanceCounter();
+        if(!g_bg)pc_mp_lobby_pump();
 #ifdef PC_ANDROID
         int idle_menu=!g_bg&&mobile_menu_only(1,g_touch,menu_open,ted_on,shot_pending);
         if(!idle_menu)next_menu_draw=0;
@@ -1610,17 +1716,42 @@ void plat_frame(void){
 #endif
         } }      // a pause, a window move/resize/minimise, a monitor change: a fresh clock, no catch-up burst
     if(getenv("BUGSTAR_TOUCHEDIT") && fr==30 && g_touch && !ted_on){ open_menu(); ted_open(); }      // test hook: open the touch pad layout editor
-    { const char *mp=getenv("BUGSTAR_MENU"); if(mp && fr==30 && !menu_open){ open_menu(); menu_page=atoi(mp); if(getenv("BUGSTAR_MENUSEL")) menu_sel=atoi(getenv("BUGSTAR_MENUSEL")); } }   // (test hook: open the options screen on a page)
+    { const char *mp=getenv("BUGSTAR_MENU");
+      if(mp && !menu_open){
+          const char *when=getenv("BUGSTAR_MENU_FRAME");
+          long at=when?atol(when):30;
+          if(fr==at){ open_menu(); menu_page=atoi(mp);
+              if(getenv("BUGSTAR_MENUSEL")) menu_sel=atoi(getenv("BUGSTAR_MENUSEL")); }
+      }
+    }   // (test hook: configurable frame so live flight can initialize before pausing)
     if(g_first_run && fr==45){ g_first_run=0;
         if(g_quiet) say_toast_ms("ARROWS/WASD MOVE  X/SPACE=A  Z/K=B  ENTER=START  ESC=OPTIONS",9000);
         else { open_menu(); menu_page=P_HELP; menu_sel=0; g_help_first=1; } }
     uint16_t k; fakepad_frame(fr);
     if(pc_script_keys(&k)) pc_set_keys(k); else { k=read_keys(); pc_set_keys(k); if(getenv("BUGSTAR_FAKEPAD") && k) fprintf(stderr,"fakepad: frame %ld keys=%03x pad=%s\n",fr,k,pad?SDL_GameControllerName(pad):"none"); }
     g_lastkeys=k; rumble_frame();
-    { static long saved_at; if(fr-saved_at>=120){ saved_at=fr; pc_save_flush(0); } }
+    if(fr-saved_at>=120){ saved_at=fr; pc_save_flush(0); }
     if(g_stop_after>=0 && fr>=g_stop_after && !(g_autoshot_path && g_autoshot_frame>=0)){ pace_stats(); pc_quit_now(); }   // (a screenshot still waiting is taken first)
 }
-void plat_close(void){ pc_mp_close(); pc_save_flush(1); cfg_save(); wav_close(); if(adev) SDL_CloseAudioDevice(adev); if(pad) SDL_GameControllerClose(pad); if(ren) SDL_DestroyRenderer(ren); if(win) SDL_DestroyWindow(win); SDL_Quit(); }
+void plat_close(void){
+    SDL_DelEventWatch(app_watch,NULL);
+    pc_mp_close();pc_save_flush(1);if(platform_ready)cfg_save();wav_close();
+    if(adev){SDL_CloseAudioDevice(adev);adev=0;}audio_suspended=1;
+#ifdef PC_ANDROID
+    if(t_hap){SDL_HapticClose(t_hap);t_hap=0;}t_hap_try=0;
+#endif
+    if(pad){SDL_GameControllerClose(pad);pad=0;}pad_rumble_ok=0;
+    tg_flush();
+    if(tex){SDL_DestroyTexture(tex);tex=0;}tex_w=tex_h=tex_linear=0;
+    if(fonttex){SDL_DestroyTexture(fonttex);fonttex=0;}
+    free(pix);pix=0;pix_cap=0;
+    if(ren){SDL_DestroyRenderer(ren);ren=0;}
+    if(win){SDL_DestroyWindow(win);win=0;}
+    SDL_Quit();platform_ready=0;
+#ifdef PC_ANDROID
+    __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_LIFE","native resources closed instance=%u",android_instance);
+#endif
+}
 
 // ------------------------------------------------------------------------------------------------ start-up
 #ifdef _WIN32
@@ -1670,10 +1801,29 @@ int plat_paths(int argc, char **argv){            // finds the folders; call bef
     return 0;
 }
 int plat_open(int argc, char **argv){
+    platform_ready=0;
+    pc_mp_reset_session();
 #ifdef PC_ANDROID
-    g_touch=1;
+    // Pause/teardown saves settings before PLAY may have been acknowledged.
+    // Keep that pending tutorial across this process's Activity replacement.
+    int tutorial_pending=g_first_run||g_help_first;
+    // onDestroy joins the previous game thread before the next SDL_main.
+    // Preferences are reloaded below; no UI/input/lifecycle latch is reused.
+    android_instance++;boot_logged=menu_render_logged=0;
+    menu_open=menu_page=menu_sel=menu_wait=menu_slot=0;
+    g_bg=g_app_save=g_app_resume=g_pace_reset=0;g_paused_focus=0;
+    g_first_run=g_help_first=g_size_arg=g_quiet=0;
+    g_touch=1;g_thide=0;g_no_audio=0;g_fast=0;
+    memset(kst,0,sizeof kst);g_lastkeys=0;touch_release_all();
+    ted_on=0;ted_sel=-1;tm_page=-1;tm_info_first=0;pad_report_visible=0;
+    dw_=dh_=0;shot_pending=0;toast[0]=0;toast_until=0;saved_at=0;
+    fps_n=present_n=0;fps_show=tick_show=0;a_acc=0;
+    g_low_ram=g_mem_pressure=0;memset(&g_governor,0,sizeof g_governor);
 #endif
     cfg_defaults(); { FILE *tf=fopen(g_cfgpath,"r"); if(tf) fclose(tf); else g_first_run=1; } cfg_load();
+#ifdef PC_ANDROID
+    if(tutorial_pending)g_first_run=1;
+#endif
     int force_fs=-1; const char *drv=NULL;
     int lan_host=0,lan_coop=0; const char *lan_join_ip=NULL; unsigned lan_port=33777;
     for(int i=1;i<argc;i++){
@@ -1753,12 +1903,13 @@ int plat_open(int argc, char **argv){
     if(lan_host || lan_join_ip){
         if(lan_host && lan_join_ip) fprintf(stderr,"lan: specify host OR join, not both\n");
         else { int ok=lan_host ? pc_mp_host((uint16_t)lan_port) : pc_mp_join(lan_join_ip,(uint16_t)lan_port);
-            if(ok)pc_mp_set_coop(lan_coop);
+            if(ok){pc_mp_set_coop(lan_coop);pc_mp_set_ready(1);} /* CLI intentionally auto-readies */
             fprintf(stderr,"lan: %s %s port %u (%s); %s, campaign saves and rewards remain solo\n",
                     lan_host?"HOST":"JOIN",lan_host?"0.0.0.0":lan_join_ip,lan_port,ok?"ready":"FAILED",lan_coop?"shared raider co-op":"space sparring");
             if(ok) say_toast_ms(lan_coop?"LAN CO-OP: SHARED RAIDER":"LAN SPACE: TWO-PLAYER SPARRING",5000);
         }
     }
-    atexit(wav_close);
+    {static int registered;if(!registered){atexit(wav_close);registered=1;}}
+    platform_ready=1;
     return 0;
 }

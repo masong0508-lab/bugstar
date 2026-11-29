@@ -18,6 +18,7 @@ ore=(ROOT/"ore.inc").read_text()
 mine=(ROOT/"pc/sim/mine.c").read_text()
 core=(ROOT/"pc/sim/sim_core.c").read_text()
 game=(ROOT/"game.inc").read_text()
+main=(ROOT/"main.c").read_text()
 
 def fun(src,marker):
     m=re.search(re.escape(marker)+r"[^;{}]*\{",src)
@@ -37,9 +38,14 @@ assert "sim_credit_ore(g.ore_kind,g.ore_n,&credit)" in ui
 assert "scat(menu_msg,mm)" not in ui
 assert ui.count("txt_append(menu_msg,sizeof menu_msg,mm)") == 2
 assert ui.count("sim_take_mine(mm,sizeof mm)") == 2
-assert "char menu_msg[40]" in (ROOT/"main.c").read_text()
+assert "char menu_msg[40]" in main
 
 fns=[
+    fun(main,"static s64 sdiv("),
+    fun(game,"static void scpy("),
+    fun(game,"static void scat("),
+    fun(game,"static void ncatx("),
+    fun(game,"static void ncat("),
     fun(game,"static void txt_copy("),
     fun(game,"static void txt_append("),
     fun(game,"static void txt_number("),
@@ -66,6 +72,7 @@ typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
 typedef int64_t s64;
+#define S64_MAX INT64_MAX
 #define NORE 12
 #define SIM_LOGN 8
 #define MN_TAKE_GEMS 6

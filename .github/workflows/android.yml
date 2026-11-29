@@ -21,6 +21,8 @@ on:
       - 'monsters.py'
       - 'gen.py'
       - 'tests/android_compat_runtime.py'
+      - 'tests/android_lifecycle_runtime.py'
+      - 'tests/android_activity_runtime.py'
       - 'tests/android_touch_menu_runtime.py'
       - 'tests/android_emulator_smoke.sh'
       - 'tests/atomic_save_runtime.py'
@@ -91,6 +93,8 @@ jobs:
       - name: Verify Android relocation, low-memory and small-screen geometry
         run: |
           python3 tests/android_compat_runtime.py
+          python3 tests/android_lifecycle_runtime.py
+          python3 tests/android_activity_runtime.py
           python3 tests/android_touch_menu_runtime.py
           python3 tests/atomic_save_runtime.py
           python3 tests/mobile_budget_runtime.py
@@ -292,6 +296,7 @@ jobs:
             android-boot.png
             android-touch-menu.png
             android-resume.png
+            android-recreated.png
             android-last.png
             android-save-picker.png
           if-no-files-found: ignore
