@@ -38,6 +38,8 @@ static const char *g_sav;
 static uint64_t g_saved_hash;
 static int g_argc; static char **g_argv;
 static int quits,opened,closed,returned,crash_ready,crash_finished,fail_open,fatal;
+static int exit_entered;
+static _Thread_local int driver_tls_ready;
 static pthread_t owner;
 static uint64_t pc_hash_sram(void) { return cartridge[0]; }
 static void check_save(void) {
@@ -46,10 +48,11 @@ static void check_save(void) {
     assert(fgetc(f)==EOF);assert(fclose(f)==0);
 }
 static int plat_open(int argc,char **argv) {
-    (void)argc;(void)argv;opened++;owner=pthread_self();return fail_open;
+    (void)argc;(void)argv;opened++;owner=pthread_self();driver_tls_ready=1;return fail_open;
 }
 static void plat_close(void) {
     assert(pthread_equal(owner,pthread_self()));
+    assert(driver_tls_ready); /* GLES may no longer be called after bionic's C++ TLS teardown. */
     if(quits)check_save(); /* Quit must flush before releasing the platform. */
     closed++;
 }
@@ -57,6 +60,14 @@ static void pc_crash_thread_init(void) { crash_ready++; }
 static void pc_crash_thread_finish(void) { crash_finished++; }
 static const char *SDL_GetError(void) { return "unused"; }
 static void win_fatal(const char *text) { (void)text;fatal++; }
+/* Android 15 pthread_exit finalizes C++ thread_local objects BEFORE invoking
+   pthread cleanup handlers. Model that boundary, then use a real pthread exit. */
+static _Noreturn void android_pthread_exit(void *value) {
+    driver_tls_ready=0;exit_entered++;
+    pthread_exit(value);
+}
+#define pthread_exit android_pthread_exit
+void pc_game_thread_finish(void);
 void pc_quit_now(void);
 static void game_entry(void) {
     if(quits)pc_quit_now();
@@ -70,19 +81,19 @@ int main(int argc,char **argv) {
     pthread_t thread;
     assert(pthread_create(&thread,0,game_thread,0)==0);
     assert(pthread_join(thread,0)==0);
-    assert(opened==1&&closed==1&&returned==0&&crash_ready==1&&crash_finished==1&&!g_thread_rc&&!fatal);
+    assert(opened==1&&closed==1&&returned==0&&crash_ready==1&&crash_finished==1&&exit_entered==1&&!g_thread_rc&&!fatal);
     check_save();
     /* A normal game return must still close exactly once on its owner thread. */
-    quits=0;opened=closed=returned=crash_ready=crash_finished=0;
+    quits=0;opened=closed=returned=crash_ready=crash_finished=exit_entered=0;
     assert(pthread_create(&thread,0,game_thread,0)==0);
     assert(pthread_join(thread,0)==0);
-    assert(opened==1&&closed==1&&returned==1&&crash_ready==1&&crash_finished==1&&!g_thread_rc&&!fatal);
+    assert(opened==1&&closed==1&&returned==1&&crash_ready==1&&crash_finished==1&&!exit_entered&&!g_thread_rc&&!fatal);
     check_save();
     fail_open=1;opened=closed=returned=crash_ready=crash_finished=0;
     assert(pthread_create(&thread,0,game_thread,0)==0);
     assert(pthread_join(thread,0)==0);
-    assert(opened==1&&closed==1&&returned==0&&crash_ready==1&&crash_finished==1&&g_thread_rc==2&&fatal==1);
-    puts("Android lifecycle: quit saved 32768 bytes, closed on the game thread, joined and returned; normal return closed once PASS");
+    assert(opened==1&&closed==1&&returned==0&&crash_ready==1&&crash_finished==1&&!exit_entered&&g_thread_rc==2&&fatal==1);
+    puts("Android lifecycle: quit saved 32768 bytes, closed before driver TLS teardown on the game thread, joined and returned; normal return closed once PASS");
 }
 """
 
@@ -104,7 +115,8 @@ with tempfile.TemporaryDirectory() as directory:
         "-o", str(executable),
     ], check=True)
     result = subprocess.run([str(executable), str(path / "cartridge.sav")],
-                            check=True, capture_output=True, text=True, timeout=10)
+                            check=False, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
     assert "normal return closed once PASS" in result.stdout, (
         "Android quit ended the process instead of returning through its game thread",
         result.stdout, result.stderr,

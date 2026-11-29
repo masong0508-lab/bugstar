@@ -115,20 +115,27 @@ static void game_entry(void){ if(g_view) pc_view_main(g_argc,g_argv); else bugst
 // so every draw call failed and the screen stayed black. So the thread opens the window itself, runs the game, and closes the window.
 static int g_open_win, g_thread_rc;
 #ifdef PC_ANDROID
-static void game_thread_cleanup(void *unused){
-    (void)unused;
+static int g_thread_finished;
+void pc_game_thread_finish(void){
+    if(g_thread_finished) return;
+    g_thread_finished=1;
 #ifdef PC_SDL
     if(g_open_win) plat_close();
 #endif
     pc_crash_thread_finish();
 }
+static void game_thread_cleanup(void *unused){
+    (void)unused;
+    pc_game_thread_finish();
+}
 #endif
 static void *game_thread(void *unused){
     (void)unused;
 #ifdef PC_ANDROID
+    g_thread_finished=0;
     pc_crash_thread_init();               // the signal stack of the main thread does not cover this thread
-    // Both SDL_QUIT (pthread_exit) and a normal return release owner-thread
-    // resources, including a partly opened platform if startup fails.
+    // Normal return and partial startup failure release owner-thread resources.
+    // SDL_QUIT closes them before pthread_exit; this fallback then does nothing.
     pthread_cleanup_push(game_thread_cleanup,NULL);
 #endif
 #ifdef PC_SDL

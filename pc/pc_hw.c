@@ -167,9 +167,10 @@ void pc_hw_finish(void){
 void pc_quit_now(void){
     pc_hw_finish(); fflush(stdout);
 #ifdef PC_ANDROID
-    // SDL_main joins this game thread. Let its cleanup handler release SDL
-    // on the owning thread, then return through SDL_main to the Activity.
-    // exit() here destroys Android's live process-wide graphics mutexes.
+    // Bionic destroys C++ thread_local driver state before pthread cleanup
+    // handlers. Close SDL now, while GLES still owns that state; the registered
+    // handler is idempotent. SDL_main joins and returns to the Activity.
+    pc_game_thread_finish();
     pthread_exit(NULL);
 #else
     exit(0);

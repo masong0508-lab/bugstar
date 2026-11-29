@@ -12,6 +12,9 @@ extern void (*pc_irq_fn)(void);      // the game's interrupt handler (installed 
 static inline uint32_t pc_sp(void){ return GBAA(0x03007E00u); }   // the stack probes: pretend the stack is at the top of IWRAM
 int  pc_hw_init(const char *sav_path);
 void pc_hw_finish(void);             // writes the save file
+#ifdef PC_ANDROID
+void pc_game_thread_finish(void);    // close owner-thread resources once, before pthread_exit tears down driver TLS
+#endif
 void pc_script(const char *path, const char *outprefix, long max_frames);
 long pc_frames(void);
 void pc_render(uint8_t *rgb);                       // 240x160 RGB of what the screen shows now
