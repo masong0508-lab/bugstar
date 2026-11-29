@@ -24,7 +24,7 @@ typedef struct GbaLinkPacket {
 typedef struct GbaLinkState {
     uint32_t seed;
     uint16_t last_rx;
-    uint8_t role,mode,tx_seq,peer_seq,seen_seq,connected;
+    uint8_t role,mode,tx_seq,peer_seq,seen_seq,peer_hello,connected;
     uint8_t local_ready,peer_ready,local_active,peer_active,reconnecting;
 } GbaLinkState;
 int gbal_pack(uint16_t out[GBAL_WORDS],const GbaLinkPacket *p);

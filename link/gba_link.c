@@ -52,7 +52,7 @@ void gbal_set_active(GbaLinkState *s,uint8_t active){
 }
 static void drop_peer(GbaLinkState *s){
     s->connected=0;s->peer_ready=0;s->peer_active=0;
-    s->local_ready=0;s->seen_seq=0;s->reconnecting=1;
+    s->local_ready=0;s->seen_seq=0;s->peer_hello=0;s->reconnecting=1;
 }
 void gbal_timeout(GbaLinkState *s,uint16_t now){
     if(s && s->role && s->connected &&
@@ -70,11 +70,16 @@ int gbal_receive(GbaLinkState *s,const GbaLinkPacket *p,uint16_t now){
     uint8_t delta;
     if(!s || !p || !s->role ||
        p->seed!=s->seed || (p->flags&GBAL_FLAG_MODE)!=s->mode)return -1;
+    /* Cable transfers arrive in order. HELLO after normal peer traffic
+     * starts a fresh handshake even when the rebooted peer reuses a seed
+     * and resets its sequence counter. Both pilots must confirm again. */
+    uint8_t hello=(uint8_t)((p->flags&GBAL_FLAG_HELLO)!=0u);
+    if(hello && s->connected && !s->peer_hello)drop_peer(s);
     if(s->seen_seq){
         delta=(uint8_t)(p->seq-s->peer_seq);
         if(!delta || delta>127u)return -2;
     }
-    s->seen_seq=1;s->peer_seq=p->seq;s->last_rx=now;
+    s->seen_seq=1;s->peer_seq=p->seq;s->peer_hello=hello;s->last_rx=now;
     if(p->flags&GBAL_FLAG_BYE){drop_peer(s);return 1;}
     if(p->flags&GBAL_FLAG_HELLO){
         if(!s->connected){
