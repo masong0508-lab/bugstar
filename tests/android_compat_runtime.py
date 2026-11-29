@@ -16,7 +16,15 @@ prefix=r"""
 #include <stddef.h>
 #define PC_GBA_TOP 0x30000000u
 static uint32_t pc_gba_top;
+static int android_regions_mapped;
 static uint32_t live[8]; static size_t lengths[8]; static int n, mode;
+static int cleared;
+static void *clear_region(void *p,int value,size_t size){
+    assert(value==0&&n==8&&cleared<8);
+    assert((uintptr_t)p==live[cleared]&&size==lengths[cleared]);
+    cleared++;return p;
+}
+#define memset clear_region
 static int map_at(uint32_t a,size_t s){
     // First candidate succeeds for its first three regions and then collides.
     if(mode==2 || (mode==1 && a==PC_GBA_TOP+0x05000000u))return 0;
@@ -33,8 +41,14 @@ static int cap_pixels(void){return cap;}
 """
 cases=r"""
 int main(void){
-    mode=0;assert(map_android_regions()&&n==8&&pc_gba_top==PC_GBA_TOP);n=0;
-    mode=1;assert(map_android_regions()&&n==8&&pc_gba_top==0x20000000u);n=0;
+    mode=0;assert(map_android_regions()&&n==8&&pc_gba_top==PC_GBA_TOP);
+    for(int restart=0;restart<12;restart++){
+        cleared=0;assert(map_android_regions()&&n==8&&pc_gba_top==PC_GBA_TOP&&cleared==8);
+    }
+    n=0;android_regions_mapped=0;
+    mode=1;assert(map_android_regions()&&n==8&&pc_gba_top==0x20000000u);
+    cleared=0;assert(map_android_regions()&&n==8&&pc_gba_top==0x20000000u&&cleared==8);
+    n=0;android_regions_mapped=0;
     mode=2;assert(!map_android_regions()&&n==0);
     int sizes[][2]={{1,1},{160,100},{240,160},{320,240},{320,568},{360,640},{720,1600},{1080,2400},{1200,1201},{1440,3200},{3840,2160}};
     for(unsigned i=0;i<sizeof sizes/sizeof sizes[0];i++)for(int touch=0;touch<2;touch++)for(int sc=0;sc<2;sc++)for(int hide=0;hide<2;hide++){
@@ -44,7 +58,7 @@ int main(void){
         assert(dst.w>0&&dst.h>0&&dst.x>=0&&dst.y>=0&&dst.x+dst.w<=dw_&&dst.y+dst.h<=dh_);
         if(touch&&!hide&&dw_==720&&dh_==1600)assert(dst.y+dst.h<=dh_-6*(dw_/7));
     }
-    puts("Android compatibility: transactional relocation and 88 small/tall/wide layouts PASS");
+    puts("Android compatibility: transactional relocation, 13 bounded clean restarts and 88 small/tall/wide layouts PASS");
 }
 """
 with tempfile.TemporaryDirectory() as td:

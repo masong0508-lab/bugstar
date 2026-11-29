@@ -669,3 +669,11 @@ void pc_mp_close(void){
     g_active=0;g_clear_drawn=0;
     g_pause_ticks=0;g_net_tick=g_last_game_frame;g_lobby_resume_logged=0;
 }
+void pc_mp_reset_session(void){
+    /* Android may recreate the game in the same process with a new frame
+     * clock. Keep cached flight only for ordinary menu disconnect/recreate. */
+    pc_mp_close();
+    memset(&g_peer,0,sizeof g_peer);memset(&g_local,0,sizeof g_local);
+    g_submitted=0;g_pause_ticks=0;g_net_tick=0;
+    g_last_game_frame=0;g_last_space_frame=0;
+}

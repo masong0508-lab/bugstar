@@ -9,6 +9,32 @@
 #include <stdio.h>
 #include <string.h>
 static int abs_i(int x){return x<0?-x:x;}
+static void adapter_restart_test(void){
+    PcNetShip old_pose={1234,5678,-9000,0x11223344u,32,4};
+    PcNetShip new_pose={-4000,3500,-10000,0x55667788u,900,-48};
+    pc_mp_submit(&old_pose);pc_mp_frame(100);
+    assert(pc_mp_host(0)&&pc_mp_space_ready());
+    pc_mp_close();
+    /* Disconnect/recreate in the same paused menu must keep the real pose. */
+    assert(pc_mp_host(0)&&pc_mp_space_ready());
+    pc_mp_submit(&old_pose); /* Destroy may interrupt between submit and VBlank. */
+    pc_mp_reset_session();
+    assert(!pc_mp_role()&&!pc_mp_connected()&&!pc_mp_local_port());
+    assert(!pc_mp_local_ready()&&!pc_mp_peer_ready());
+    pc_mp_frame(1);
+    assert(pc_mp_host(0)&&!pc_mp_space_ready());
+    /* A restarted frame clock must never make the old world's pose recent. */
+    for(unsigned frame=2;frame<=121;frame++){
+        pc_mp_frame(frame);pc_mp_lobby_pump();
+        assert(!pc_mp_space_ready());
+    }
+    pc_mp_submit(&new_pose);pc_mp_frame(122);
+    assert(pc_mp_space_ready());
+    pc_mp_close();
+    assert(pc_mp_host(0)&&pc_mp_space_ready());
+    pc_mp_reset_session();
+    puts("LAN adapter: same-menu recreate keeps pose; full restart drops peer, pending submission and old-world frame history PASS");
+}
 int main(void){
     PcNetSession host, client;
     PcNetShip ah={1000,-2000,-8000,0xA0B0C0D0u,32,4};
@@ -141,6 +167,7 @@ int main(void){
     pcnet_step(&host,1001,&ah);
     assert(!host.connected && !pcnet_remote(&host,1001,&got));
     pcnet_close(&host);
+    adapter_restart_test();
     puts("LAN combat: 2 UDP sockets, world match, rejoin, host/client hits, authoritative HP, both victories PASS");
     return 0;
 }

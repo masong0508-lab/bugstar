@@ -56,7 +56,7 @@ enum { TC_SEL,TC_MENU,TC_N,ANDROID_LOG_INFO=4 };
 typedef struct {int cx,cy,r;} TGeo;
 static TGeo geometry[TC_N]={{60,100,10},{140,20,10}};
 static int dw_=240,dh_=160,g_t6,pad_report_visible;
-static unsigned pad_report_epoch,reports;
+static unsigned pad_report_epoch,reports,android_instance=1;
 static void tl_geo(TGeo *g){memcpy(g,geometry,sizeof geometry);}
 static int __android_log_print(int level,const char *tag,const char *fmt,...){
     char line[160];int w,h,x,y;unsigned epoch;

@@ -46,6 +46,8 @@ static TPos g_tl[2][TC_N]; static int g_talpha=80, g_t6=1, g_thaptic=1, g_tsnap;
 #ifdef PC_ANDROID
 static unsigned pad_report_epoch;
 static int pad_report_visible;
+static unsigned android_instance;
+static int boot_logged,menu_render_logged;
 #endif
 static int g_touch, g_thide;      // g_touch: the pad exists (1 Android, 2 PC preview with --touch); g_thide: a keyboard or gamepad was used, the pad is hidden until the next touch
 static const char *const tl_key[TC_N]={"dpad","a","b","l","r","sel","sta","menu","c","x","y","z"};
@@ -148,6 +150,8 @@ static int g_paused_focus, g_fast;
 static volatile int g_bg, g_app_save, g_app_resume, g_pace_reset;      // app in the background / save wanted / back in the foreground / start a fresh clock
 
 static int g_first_run, g_size_arg, g_help_first, g_quiet;
+static int platform_ready;
+static long saved_at;
 static void say_toast_ms(const char *s,int ms){ snprintf(toast,sizeof toast,"%s",s); toast_until=SDL_GetTicks64()+ms; }
 static void say_toast(const char *s){ say_toast_ms(s,2000); }
 
@@ -804,9 +808,10 @@ static void touch_menu_draw(void){
         int tw=text_w(keys[i]);tm_fit(x+(ww>tw?(ww-tw)/2:gs_),fy+(foot-6*gs_)/2,ww-gs_,keys[i],enabled?0xFFFFFF:0x7788A0);
     }
 #ifdef PC_ANDROID
-    {static int page=-1,lw,lh,lf=-1,lr=-1;if(page!=menu_page||lw!=w||lh!=h||lf!=tm_first||lr!=rows){
+    {static unsigned instance;static int page=-1,lw,lh,lf=-1,lr=-1;if(instance!=android_instance||page!=menu_page||lw!=w||lh!=h||lf!=tm_first||lr!=rows){
+      instance=android_instance;
       page=menu_page;lw=w;lh=h;lf=tm_first;lr=rows;
-      __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_UI","touch menu page=%d w=%d h=%d header=%d row=%d footer=%d first=%d rows=%d",page,w,h,head,rh,foot,tm_first,rows);}}
+      __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_UI","touch menu page=%d w=%d h=%d header=%d row=%d footer=%d first=%d rows=%d instance=%u",page,w,h,head,rh,foot,tm_first,rows,android_instance);}}
 #endif
 }
 static void touch_menu_input(int x,int y){
@@ -815,7 +820,7 @@ static void touch_menu_input(int x,int y){
     int hit=touch_menu_hit(tm_geo,tm_w,tm_h,tm_first,tm_total,x,y);
     if(hit==TM_NONE)return;
 #ifdef PC_ANDROID
-    __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_UI","touch menu action page=%d hit=%d",menu_page,hit);
+    __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_UI","touch menu action page=%d hit=%d instance=%u",menu_page,hit,android_instance);
 #endif
     if(hit==TM_BACK){
         if(menu_wait){menu_wait=0;return;}
@@ -988,7 +993,7 @@ static void present_game(int with_overlay){
         SDL_SetRenderDrawColor(ren,8,13,32,255);SDL_RenderClear(ren);
     }
 #ifdef PC_ANDROID
-    {static int was_ui;if(ui_only&&!was_ui)__android_log_print(ANDROID_LOG_INFO,"BUGSTAR_RENDER","opaque menu: game composition bypassed");was_ui=ui_only;}
+    if(ui_only&&!menu_render_logged)__android_log_print(ANDROID_LOG_INFO,"BUGSTAR_RENDER","opaque menu: game composition bypassed");menu_render_logged=ui_only;
 #endif
     gs_=dh_/180; if(gs_<2) gs_=2; if(gs_>10) gs_=10;
     if(with_overlay){
@@ -1058,7 +1063,7 @@ static void present_game(int with_overlay){
     SDL_RenderPresent(ren);
     if(!menu_open&&!g_paused_focus&&!g_bg)present_n++;
 #ifdef PC_ANDROID
-    { static int boot_logged; if(!boot_logged&&!ui_only){ boot_logged=1; __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_BOOT","first rendered game frame %dx%d",W,H); } }
+    if(!boot_logged&&!ui_only){ boot_logged=1; __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_BOOT","first rendered game frame %dx%d instance=%u",W,H,android_instance); }
 #endif
     sim_vsync();
 }
@@ -1279,7 +1284,7 @@ static void touch_draw(void){
     TGeo g[TC_N];tl_geo(g);int i=g_t6?TC_SEL:TC_MENU;
     if(!pad_report_visible||lw!=dw_||lh!=dh_||lx!=g[i].cx||ly!=g[i].cy){
         pad_report_visible=1;lw=dw_;lh=dh_;lx=g[i].cx;ly=g[i].cy;
-        __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_PAD","mode w=%d h=%d x=%d y=%d epoch=%u",lw,lh,lx,ly,++pad_report_epoch);
+        __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_PAD","mode w=%d h=%d x=%d y=%d epoch=%u instance=%u",lw,lh,lx,ly,++pad_report_epoch,android_instance);
     }
 #endif
 }
@@ -1431,7 +1436,7 @@ static void rumble_frame(void){
 static void touch_release_all(void);
 static void app_background(void){ pc_mp_suspend(); g_bg=1; g_app_save=1; touch_release_all(); audio_suspend();
 #ifdef PC_ANDROID
-    __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_LIFE","background pause");
+    __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_LIFE","background pause instance=%u",android_instance);
 #endif
 }
 static void app_foreground(void){
@@ -1439,7 +1444,7 @@ static void app_foreground(void){
     g_bg=0; g_app_resume=0; g_pace_reset=1; memset(kst,0,sizeof kst); touch_release_all();
 #ifdef PC_ANDROID
     pad_report_visible=0;
-    __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_LIFE","foreground resume");
+    __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_LIFE","foreground resume instance=%u",android_instance);
 #endif
     // The paused-loop exit resumes audio after all pause causes clear.
 }
@@ -1569,6 +1574,12 @@ static void inject_step(void){
     }
     else if(!strncmp(inj_cmd,"shot ",5)){ static char sp[600]; snprintf(sp,sizeof sp,"%s",inj_cmd+5); size_t n=strlen(sp); while(n&&(sp[n-1]=='\n'||sp[n-1]==' ')) sp[--n]=0; g_autoshot_path=sp; g_autoshot_frame=0; }      // take a window shot at the next frame
     else if(sscanf(inj_cmd,"wheel %d",&k)==1){ e.type=SDL_MOUSEWHEEL; e.wheel.y=k; SDL_PushEvent(&e); }
+    else if(!strncmp(inj_cmd,"wait-lan-ready",14)){
+        if(!pc_mp_both_confirmed())inj_wait=0;
+    }
+    else if(!strncmp(inj_cmd,"wait-lan-live",13)){
+        if(!pc_mp_match_ready())inj_wait=0;
+    }
     else if(!strncmp(inj_cmd,"dump",4)) inj_dump();
     else if(!strncmp(inj_cmd,"quit",4)){ pc_quit_now(); }
     (void)b; (void)c;
@@ -1588,12 +1599,9 @@ static void fakepad_frame(long fr){
     #endif
 }
 // ------------------------------------------------------------------------------------------------ the frame (patch 43: GBA-exact pacing)
-// The game steps once per vblank of the real GBA: 16777216 Hz / 280896 cycles = 59.7275 frames a second. Nothing else may set that speed: not the monitor (60, 75, 90, 120, 144,
-// 165 Hz), not vsync, not the window, not the audio buffer, not how fast the PC or the phone is. The game steps from a fixed-timestep accumulator on the monotonic clock:
-//   g_due is when the current frame should end. Every frame it moves on by exactly one GBA frame (a fraction of a tick, carried), never "to now".
-//   Early: wait for it (sleep, then spin the last bit, so a 1 ms timer does not make the frames uneven). Late by up to PACE_MAX_LAG frames: do not wait, catch up.
-//   Later than that (a drag of the window, a long load, the phone's sleep): drop the lost time (resync: the late frame begins now). The game never runs at double speed to make it up.
-// The picture is shown once per game frame; on a 144 Hz screen with vsync the show waits for the screen, but that wait is inside the frame budget, not added to it.
+// The emulated GBA advances at 16777216 / 280896 Hz. Each VBlank waits until
+// its next scheduled boundary. Rendering, input and audio consume that
+// budget. Timing jitter is bounded, and a long stall starts a fresh clock.
 #define GBA_FRAME_SECONDS (280896.0/16777216.0)
 #define PACE_MAX_LAG 4
 static double g_due, g_slack_ms; static unsigned long g_resyncs, g_catchups, g_waits;
@@ -1635,6 +1643,27 @@ static void sim_stall(long fr){            // test hook BUGSTAR_SIM_STALL=frame:
     for(int i=0;i<n;i++) if(at[i]==fr) SDL_Delay((Uint32)ms[i]);
 }
 static void pace_stats(void){ if(getenv("BUGSTAR_PACELOG")) fprintf(stderr,"pace: frames %ld resyncs %lu catchups %lu waits %lu audio skips %lu pads %lu slack %.2f ms underruns %lu\n",pc_frames(),g_resyncs,g_catchups,g_waits,a_skips,a_pads,g_slack_ms,audio_underruns()); }
+/* Keep a fractional GBA-frame schedule, but never repay a stalled frame
+ * all at once. A quarter-period jitter allowance leaves at least 12.56 ms
+ * between consecutive normal-speed VBlanks even if a thread wakes late. */
+static int g_frame_late;
+void plat_wait_vblank(void){
+    static double last_boundary;
+    double now=now_ticks(), period=pace_period(), due=g_due+period;
+    double earliest=last_boundary+0.75*period;
+    if(due<earliest)due=earliest;
+    g_frame_late=0;
+    if(!g_fast){
+        if(now<due){g_waits++;wait_until(due);}
+        else{
+            g_catchups++;
+            g_frame_late=now-due>period;
+            if(now-due>PACE_MAX_LAG*period)g_resyncs++;
+        }
+    }
+    last_boundary=now_ticks();
+    g_due=g_fast || last_boundary-due>period ? last_boundary : due;
+}
 void plat_frame(void){
     long fr=pc_frames(); { static const int an[4]={0,500,2000,10000};
         int ships=C.ships,armada=an[C.armada];
@@ -1645,11 +1674,7 @@ void plat_frame(void){
         if(!getenv("PC_SHIPS")) pc_ships_mode=ships; if(!getenv("PC_ARMADA")) pc_armada_n=armada;
     }
     audio_frame();
-    double period=pace_period(), now=now_ticks();
-    // g_due is when THIS frame should have begun (= when the last one ended). A frame that arrives more than PACE_MAX_LAG frames late starts a fresh clock: the lost time is dropped.
-    if(!g_fast && now-g_due > PACE_MAX_LAG*period){ g_due=now; g_resyncs++; }
-    int late = now - g_due > period;                          // already more than a whole frame behind: do not spend time showing this one
-    int draw=g_fast ? (fr&15)==0 : (!late || (fr&7)==0);
+    int draw=g_fast ? (fr&15)==0 : (!g_frame_late || (fr&7)==0);
 #ifdef PC_ANDROID
     // Only presentation is skipped. Input, audio, timers and world ticks
     // still execute once per fixed GBA frame. Menus always remain responsive.
@@ -1657,12 +1682,6 @@ void plat_frame(void){
 #endif
     if(draw||shot_pending)present_game(1);
     fps_n++; { uint64_t n=SDL_GetPerformanceCounter(); if(n-fps_t0>=t_freq){ tick_show=fps_n*(double)t_freq/(double)(n-fps_t0); fps_show=present_n*(double)t_freq/(double)(n-fps_t0); fps_n=present_n=0; fps_t0=n; } }
-    // ---- pace: never repay missed display time with a burst of faster gameplay
-    g_due += period;
-    now=now_ticks();
-    if(g_fast) g_due=now;                                      // only the explicit --fast diagnostic bypasses the limiter
-    else if(now>g_due){ g_catchups++; g_due=now; }            // drop missed time, do not run rapid catch-up simulation ticks
-    else { g_waits++; wait_until(g_due); }
     sim_stall(fr);
     pc_mp_frame((uint32_t)fr);   // nonblocking LAN ship snapshots; no effect without --lan-host/join
     pump_events();
@@ -1711,10 +1730,28 @@ void plat_frame(void){
     uint16_t k; fakepad_frame(fr);
     if(pc_script_keys(&k)) pc_set_keys(k); else { k=read_keys(); pc_set_keys(k); if(getenv("BUGSTAR_FAKEPAD") && k) fprintf(stderr,"fakepad: frame %ld keys=%03x pad=%s\n",fr,k,pad?SDL_GameControllerName(pad):"none"); }
     g_lastkeys=k; rumble_frame();
-    { static long saved_at; if(fr-saved_at>=120){ saved_at=fr; pc_save_flush(0); } }
+    if(fr-saved_at>=120){ saved_at=fr; pc_save_flush(0); }
     if(g_stop_after>=0 && fr>=g_stop_after && !(g_autoshot_path && g_autoshot_frame>=0)){ pace_stats(); pc_quit_now(); }   // (a screenshot still waiting is taken first)
 }
-void plat_close(void){ pc_mp_close(); pc_save_flush(1); cfg_save(); wav_close(); if(adev) SDL_CloseAudioDevice(adev); if(pad) SDL_GameControllerClose(pad); if(ren) SDL_DestroyRenderer(ren); if(win) SDL_DestroyWindow(win); SDL_Quit(); }
+void plat_close(void){
+    SDL_DelEventWatch(app_watch,NULL);
+    pc_mp_close();pc_save_flush(1);if(platform_ready)cfg_save();wav_close();
+    if(adev){SDL_CloseAudioDevice(adev);adev=0;}audio_suspended=1;
+#ifdef PC_ANDROID
+    if(t_hap){SDL_HapticClose(t_hap);t_hap=0;}t_hap_try=0;
+#endif
+    if(pad){SDL_GameControllerClose(pad);pad=0;}pad_rumble_ok=0;
+    tg_flush();
+    if(tex){SDL_DestroyTexture(tex);tex=0;}tex_w=tex_h=tex_linear=0;
+    if(fonttex){SDL_DestroyTexture(fonttex);fonttex=0;}
+    free(pix);pix=0;pix_cap=0;
+    if(ren){SDL_DestroyRenderer(ren);ren=0;}
+    if(win){SDL_DestroyWindow(win);win=0;}
+    SDL_Quit();platform_ready=0;
+#ifdef PC_ANDROID
+    __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_LIFE","native resources closed instance=%u",android_instance);
+#endif
+}
 
 // ------------------------------------------------------------------------------------------------ start-up
 #ifdef _WIN32
@@ -1764,8 +1801,21 @@ int plat_paths(int argc, char **argv){            // finds the folders; call bef
     return 0;
 }
 int plat_open(int argc, char **argv){
+    platform_ready=0;
+    pc_mp_reset_session();
 #ifdef PC_ANDROID
-    g_touch=1;
+    // onDestroy joins the previous game thread before the next SDL_main.
+    // Preferences are reloaded below; no UI/input/lifecycle latch is reused.
+    android_instance++;boot_logged=menu_render_logged=0;
+    menu_open=menu_page=menu_sel=menu_wait=menu_slot=0;
+    g_bg=g_app_save=g_app_resume=g_pace_reset=0;g_paused_focus=0;
+    g_first_run=g_help_first=g_size_arg=g_quiet=0;
+    g_touch=1;g_thide=0;g_no_audio=0;g_fast=0;
+    memset(kst,0,sizeof kst);g_lastkeys=0;touch_release_all();
+    ted_on=0;ted_sel=-1;tm_page=-1;tm_info_first=0;pad_report_visible=0;
+    dw_=dh_=0;shot_pending=0;toast[0]=0;toast_until=0;saved_at=0;
+    fps_n=present_n=0;fps_show=tick_show=0;a_acc=0;
+    g_low_ram=g_mem_pressure=0;memset(&g_governor,0,sizeof g_governor);
 #endif
     cfg_defaults(); { FILE *tf=fopen(g_cfgpath,"r"); if(tf) fclose(tf); else g_first_run=1; } cfg_load();
     int force_fs=-1; const char *drv=NULL;
@@ -1853,6 +1903,7 @@ int plat_open(int argc, char **argv){
             if(ok) say_toast_ms(lan_coop?"LAN CO-OP: SHARED RAIDER":"LAN SPACE: TWO-PLAYER SPARRING",5000);
         }
     }
-    atexit(wav_close);
+    {static int registered;if(!registered){atexit(wav_close);registered=1;}}
+    platform_ready=1;
     return 0;
 }

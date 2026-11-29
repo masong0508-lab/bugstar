@@ -16,6 +16,9 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
+#ifdef PC_ANDROID
+#include <pthread.h>
+#endif
 #include "pc_hw.h"
 #include "shipr/shipr.h"
 #include "platform/pc_plat.h"
@@ -74,6 +77,8 @@ static int map_at(uint32_t a, size_t n){
 }
 #ifdef PC_ANDROID
 uint32_t pc_gba_top=PC_GBA_TOP;
+static int android_regions_mapped;
+static void reset_android_hardware(void);
 static int map_android_regions(void){
     // Keep every fake hardware address below 2 GB. Never replace a mapping
     // belonging to ART, the linker or a graphics driver. Undo a partial map
@@ -84,12 +89,20 @@ static int map_android_regions(void){
         {0x04000000u,0x1000},{0x05000000u,0x1000},
         {0x06000000u,0x20000},{0x07000000u,0x1000},
         {0x08000000u,0x10000},{0x0E000000u,0x10000}};
+    // SDLActivity can recreate SDL_main in this process. Keep the reserved
+    // addresses, but start the next cartridge with clean hardware memory.
+    if(android_regions_mapped){
+        for(unsigned i=0;i<sizeof regions/sizeof regions[0];i++)
+            memset((void*)(uintptr_t)(pc_gba_top+regions[i].a),0,regions[i].n);
+        return 1;
+    }
     for(unsigned t=0;t<sizeof tops/sizeof tops[0];t++){
         unsigned i=0;
         while(i<sizeof regions/sizeof regions[0] &&
               map_at(tops[t]+regions[i].a,regions[i].n)) i++;
         if(i==sizeof regions/sizeof regions[0]){
             pc_gba_top=tops[t];
+            android_regions_mapped=1;
             fprintf(stderr,"Android GBA map offset %08x\n",pc_gba_top);
             return 1;
         }
@@ -105,6 +118,7 @@ int pc_hw_init(const char *sav_path){
     if(getenv("PC_NATIVE") && getenv("PC_SCALE")){ int sc=atoi(getenv("PC_SCALE")); if(sc>1){ pc_nat_w=240*sc; pc_nat_h=160*sc; } } if(getenv("PC_SHIPS")) pc_ships_mode=atoi(getenv("PC_SHIPS")); if(getenv("PC_ARMADA")) pc_armada_n=atoi(getenv("PC_ARMADA"));
 #ifdef PC_ANDROID
     if(!map_android_regions()) return 0;
+    reset_android_hardware();
 #else
     if(!map_at(EWRAM,0x40000) || !map_at(IWRAM,0x8000) || !map_at(IOREG,0x1000) || !map_at(PALRAM,0x1000) ||
        !map_at(VRAMB,0x20000) || !map_at(OAMB,0x1000) || !map_at(GPIOB,0x10000) || !map_at(SRAMB,0x10000)) return 0;
@@ -150,7 +164,17 @@ void pc_hw_finish(void){
     if(!g_sav) return;
     pc_save_flush(1);
 }
-void pc_quit_now(void){ pc_hw_finish(); fflush(stdout); exit(0); }
+void pc_quit_now(void){
+    pc_hw_finish(); fflush(stdout);
+#ifdef PC_ANDROID
+    // SDL_main joins this game thread. Let its cleanup handler release SDL
+    // on the owning thread, then return through SDL_main to the Activity.
+    // exit() here destroys Android's live process-wide graphics mutexes.
+    pthread_exit(NULL);
+#else
+    exit(0);
+#endif
+}
 
 // ---------------------------------------------------------------- DMA channel 3 (immediate copies and fills)
 // the game's DMA source / destination writes go through pc_dma_sad / pc_dma_dad (build.sh, patch 25) so a pointer above 4 GB keeps its top half.
@@ -845,6 +869,9 @@ static unsigned long g_vc_reads, g_tk_poll, g_tk_step; static uint64_t g_cyc;
 void pc_tick_poll(void){ g_tk_poll++; }
 void pc_tick_step(void){ g_tk_step++; }          // (FRAMELOG, env PC_FRAMELOG=file: one line per vblank = frame number, ms clock, REG_VCOUNT reads, key polls, dungeon steps, timer cycles)
 static void vblank(void){
+#ifdef PC_SDL
+    if(g_window)plat_wait_vblank();
+#endif
     { static int fl=-1; static FILE *ff; static unsigned long ls_reads; if(fl<0){ const char *e=getenv("PC_FRAMELOG"); fl=0; if(e&&*e){ ff=fopen(e,"a"); fl=ff!=0; if(ff) fprintf(ff,"# run\n"); } }
       if(fl){ fprintf(ff,"%ld %.3f %lu %lu %lu %llu\n",(long)g_frame+1,pc_now_ms(),g_vc_reads,g_tk_poll,g_tk_step,(unsigned long long)g_cyc); ls_reads=g_vc_reads; } (void)ls_reads; }
     g_vc_reads=0; g_tk_poll=0; g_tk_step=0;
@@ -859,7 +886,7 @@ static void vblank(void){
 #endif
     if(g_max_frames>=0 && g_frame>=g_max_frames){
         if(getenv("PC_DEBUG")){ int nz0=0,nz1=0; for(int i=0;i<0x9600;i++){ nz0+=*(volatile uint8_t*)(uintptr_t)(VRAMB+i)!=0; nz1+=*(volatile uint8_t*)(uintptr_t)(VRAMB+0xA000+i)!=0; }
-            printf("dbg DISPCNT=%04x BLDCNT=%04x BLDALPHA=%04x BLDY=%04x BG2CNT=%04x PA=%04x PD=%04x nz0=%d nz1=%d pal1=%04x IE=%04x IME=%04x\n",R16(IOREG),R16(IOREG+0x50),R16(IOREG+0x52),R16(IOREG+0x54),R16(IOREG+0xC),R16(IOREG+0x20),R16(IOREG+0x26),nz0,nz1,R16(PALRAM+2),R16(IOREG+0x200),R16(IOREG+0x208)); } printf("end frame=%ld screen=%016llx sram=%016llx\n",g_frame,(unsigned long long)pc_hash_screen(),(unsigned long long)pc_hash_sram()); pc_hw_finish(); fflush(stdout); exit(0); }
+            printf("dbg DISPCNT=%04x BLDCNT=%04x BLDALPHA=%04x BLDY=%04x BG2CNT=%04x PA=%04x PD=%04x nz0=%d nz1=%d pal1=%04x IE=%04x IME=%04x\n",R16(IOREG),R16(IOREG+0x50),R16(IOREG+0x52),R16(IOREG+0x54),R16(IOREG+0xC),R16(IOREG+0x20),R16(IOREG+0x26),nz0,nz1,R16(PALRAM+2),R16(IOREG+0x200),R16(IOREG+0x208)); } printf("end frame=%ld screen=%016llx sram=%016llx\n",g_frame,(unsigned long long)pc_hash_screen(),(unsigned long long)pc_hash_sram()); pc_quit_now(); }
     uint16_t down=0; for(int i=0;i<nev;i++) if(g_frame>=ev[i].a && g_frame<=ev[i].b) down|=ev[i].k;
     R16(IOREG+0x130)=(uint16_t)(~down & 0x3FF);
     if((R16(IOREG+0x200)&1) && R16(IOREG+0x208)&1 && pc_irq_fn){ R16(IOREG+0x202)|=1; pc_irq_fn(); R16(IOREG+0x202)&=~1; }
@@ -876,3 +903,18 @@ uint16_t pc_vcount(void){
 }
 
 int pc_mouse_x = -1, pc_mouse_y = -1, pc_mouse_b, pc_mouse_wheel;
+#ifdef PC_ANDROID
+static void reset_android_hardware(void){
+    g_frame=0;g_line=0;g_cyc=0;g_window=0;
+    g_vc_reads=g_tk_poll=g_tk_step=0;g_sad=g_dad=0;
+    pc_irq_fn=0;pc_ovl_fn=0;nev=nshot=0;
+    pc_dn_f[0]=pc_dn_f[1]=-100;pc_dn_spl_on=0;pc_sr_forget();
+    for(int i=0;i<2;i++){
+        pc_pn.f[i]=-100;
+        pc_sn.f[i]=pc_sn.f2[i]=pc_sn.ff[i]=pc_sn.fc[i]=-100;
+    }
+    KN.active=KN.hinit=kn_on=0;KN.roll=0;
+    pc_kn_sprites_clear();pc_kn_sprites_flush();
+    pc_mouse_x=pc_mouse_y=-1;pc_mouse_b=pc_mouse_wheel=0;
+}
+#endif

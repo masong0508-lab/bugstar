@@ -62,6 +62,7 @@ void pc_mp_lobby_pump(void); /* nonblocking transport on paused menu tick */
 void pc_mp_suspend(void); /* Android background: drop unsafe old session */
 int pc_mp_remote(uint32_t frame, PcNetShip *out);
 void pc_mp_close(void);
+void pc_mp_reset_session(void); /* full app restart; normal menu close retains the flight pose */
 void pc_mp_set_coop(int enabled);
 void pc_mp_set_ready(int ready);
 int pc_mp_local_ready(void);

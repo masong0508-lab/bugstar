@@ -20,9 +20,9 @@ for side in host client; do
         printf '0 key down Return\n0 dump\n'
         if [[ "$side" == host ]]; then printf '0 key down Down\n'; fi
         printf '0 key down Down\n0 key down Return\n' # I AM READY
-        printf '240 nop\n0 dump\n0 shot out/lan_lobby/%s.png\n' "$side"
+        printf '0 wait-lan-ready\n0 dump\n0 shot out/lan_lobby/%s.png\n' "$side"
         printf '0 key down Escape\n0 key down Escape\n'
-        printf '170 nop\n0 dump\n60 nop\n0 quit\n'
+        printf '0 wait-lan-live\n0 dump\n90 nop\n0 quit\n'
     } > "out/lan_lobby/${side}-events.txt"
 done
 host_pid=''

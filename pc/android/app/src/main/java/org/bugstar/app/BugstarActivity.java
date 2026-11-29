@@ -275,11 +275,11 @@ public class BugstarActivity extends SDLActivity {
         if (hasFocus) { hintFrameRate(); reportSurfaceBounds(); }
     }
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        try { collectCrashFiles(); } catch (Throwable t) { }
-        final String crashes = crashText;
-        final File jv = new File(getFilesDir(), "java_crash.txt");
+    private static boolean crashHandlerInstalled;
+    private static synchronized void installCrashHandler(final File jv) {
+        // Activity recreation shares this process. Keep one handler that owns
+        // only the file path, rather than a chain retaining previous Activities.
+        if (crashHandlerInstalled) return;
         final Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
             @Override public void uncaughtException(Thread t, Throwable e) {
@@ -293,6 +293,14 @@ public class BugstarActivity extends SDLActivity {
                 if (old != null) old.uncaughtException(t, e);
             }
         });
+        crashHandlerInstalled = true;
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        try { collectCrashFiles(); } catch (Throwable t) { }
+        final String crashes = crashText;
+        installCrashHandler(new File(getFilesDir(), "java_crash.txt"));
         // read the previous run's own log BEFORE the new run replaces it: the game reopens bugstar_log.txt with "w" a moment after start
         final String prevGameLog;
         { File dir = getExternalFilesDir(null); if (dir == null) dir = getFilesDir();
