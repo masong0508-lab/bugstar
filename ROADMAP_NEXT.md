@@ -3,6 +3,12 @@
 This is the working roadmap after the big 1 Nov 2026 push. It covers all three versions: GBA (the original), GBC (the port) and PC (native, with the side game).
 The older `ROADMAP.md` is the mining roadmap and is still valid for the GBA. Read `pc/DEPTH_PLAN.md` for the side game and `pc/NATIVE_PLAN.md` for the window.
 
+## Surface expedition navigation — 6 December 2026
+
+- SELECT + L/R now also guides players to the nearest living caged friend, drone outpost or relic shrine, skipping unavailable optional goals. Existing door, ship, resource and scanner modes remain. Racing retains its active checkpoint priority.
+- A depleted or reused scanner target is revalidated immediately. Empty searches cache a negative result for 64 planet-clock ticks instead of walking the entire object list on every displayed frame. The selected guide hides when its target is exhausted rather than misleading the player toward the dungeon. Minimap scanning remains available with the arrow hidden. A four-byte transient clock value is added; no save format changes.
+- Local extracted-helper sanitizer fixture passed navigation and refresh cases. The source-level regression is wired into PC CI. New cartridge/runtime verification and performance measurements remain required.
+
 ## Terraced planet generation — 29 November 2026
 
 - GBA, PC and Android now compute the effect of terraces once for each of the

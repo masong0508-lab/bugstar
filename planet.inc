@@ -662,17 +662,55 @@ static void rock_frame(void){                                     // an icy rock
     if(cur_rock!=3 || !rock_t) return; rock_t--;
     if(rock_t==6000) show_msg("THE ICE IS SOFTENING"); else if(rock_t==2400) show_msg("THE ICE IS MELTING! FINISH UP"); else if(rock_t==0){ show_msg("IT MELTED AWAY! LIFTING OFF"); launch_flag=1; } }
 // ---- SCAN: with the SCANNER in hand, the guide arrow (SELECT + L/R) has a fourth stop that points at the richest ore vein of the world
-static int scan_i=-1;                                      // the vein the scan found (an index into po[]), -1 for none
+static int scan_i=-1, scan_t=-1;                                      // the vein the scan found (an index into po[]), -1 for none
 static int scan_vein(void){                                // the highest tier vein still in the ground; the nearest one wins a tie. One pass over the objects, nothing per screen column
     int best=-1, bt=0; s32 bd=0x7FFFFFFF;
     for(int i=0;i<NPO;i++) if(po[i].alive && po[i].kind==O_ROCK){ int o=ore_of(po[i].x,po[i].y); if(o<0) continue; int t=ore_def[o].tier;
         s32 ddx=wrapd(po[i].x-ppx), ddy=wrapd(po[i].y-ppy); s32 d=(ddx<0?-ddx:ddx)+(ddy<0?-ddy:ddy); if(t>bt || (t==bt && d<bd)){ bt=t; bd=d; best=i; } }
-    scan_i=best; return best; }
+    scan_i=best; scan_t=frames; return best; }
+/* Never rescan an empty world every displayed frame. The planet clock is
+   independent of the renderer. A depleted or reused slot is invalidated
+   immediately; ordinary refreshes happen once per 64 clock ticks. */
+static int scan_target(void){
+    if(scan_t<0 || frames<scan_t || (u32)frames-(u32)scan_t>=64u ||
+       (scan_i>=0 && (scan_i>=NPO || !po[scan_i].alive || po[scan_i].kind!=O_ROCK || ore_of(po[scan_i].x,po[scan_i].y)<0)))
+        return scan_vein();
+    return scan_i;
+}
+static int surface_nearest(int first,int last){
+    int best=-1; s32 bd=0x7FFFFFFF;
+    for(int i=0;i<NPO;i++) if(po[i].alive && po[i].kind>=first && po[i].kind<=last){
+        s32 dx=wrapd(po[i].x-ppx),dy=wrapd(po[i].y-ppy);
+        s32 d=(dx<0?-dx:dx)+(dy<0?-dy:dy);
+        if(d<bd){bd=d;best=i;}
+    }
+    return best;
+}
+static int surface_guide_target(int mode){
+    switch(mode){
+        case 0: return po[1].alive && po[1].kind==O_DOOR ? 1 : -1;
+        case 1: return po[0].alive && po[0].kind==O_SHIP ? 0 : -1;
+        case 2: return surface_nearest(O_TREE,O_FLOWER);
+        case 3: return holding(TL_SCANNER) ? scan_target() : -1;
+        case 4: return surface_nearest(O_CAGE,O_CAGE);
+        case 5: return surface_nearest(O_BASE,O_BASE);
+        case 6: return surface_nearest(O_SHRINE,O_SHRINE);
+        default: return -1;
+    }
+}
+static int surface_guide_next(int current){
+    int mode=current>=0 && current<7 ? current : 0;
+    for(int i=0;i<7;i++){
+        mode=(mode+1)%7;
+        if(mode<3 || (mode==3 ? holding(TL_SCANNER) : surface_guide_target(mode)>=0)) return mode;
+    }
+    return 0;
+}
 // ---- the ore map: a small round-the-bug map of the ore veins, in the corner of the planet view (the MINIMAP option). Veins are coloured by their ore.
 // It costs nothing per screen column: the veins near you are listed once every half second, and each frame draws a 30x30 panel and at most OM_N dots.
 #define OM_N 40
 static u8 om_i[OM_N]; static u8 om_n; static int om_t=-999;
-static void ore_nav_reset(void){scan_i=-1;om_n=0;om_t=-999;}
+static void ore_nav_reset(void){scan_i=scan_t=-1;om_n=0;om_t=-999;}
 static const u8 om_col[NORE]={0,0,0,0, C_GREY,C_RED,C_CYAN,C_GOLD,C_DRED,C_WHITE,C_GREEN,C_UNIQ};      // iron grey, copper red, ice quartz cyan, sulfur gold, obsidian dark red, calcite white, scrap green, voidsteel purple
 static void oremap_list(void){ om_n=0; om_t=frames;
     for(int i=0;i<NPO && om_n<OM_N;i++) if(po[i].alive && po[i].kind==O_ROCK){ s32 dx=wrapd(po[i].x-ppx), dy=wrapd(po[i].y-ppy); if(dx>(20<<16)||dx<-(20<<16)||dy>(20<<16)||dy<-(20<<16)) continue; if(ore_of(po[i].x,po[i].y)>=0) om_i[om_n++]=(u8)i; } }
@@ -717,9 +755,11 @@ static void planet_frame(void){
         if(!tools_owned) show_msg("NO TOOLS YET. BUY THEM AT A CITY MARKET");
         else { int d=HIT(K_UP)?NTOOL-1:1; do tool_held=(tool_held+d)%NTOOL; while(!((tools_owned>>tool_held)&1)); recalc(); char b[48]; scpy(b,"HOLDING: "); scat(b,tool_name[tool_held]); scat(b," ("); scat(b,tool_what[tool_held]); scat(b,")"); show_msg(b); sfx(2); } }
     if(HELD(K_SEL) && !kr_mode){ if(!cam_fp){ int tr = HELD(K_LEFT) ? -16 : HELD(K_RIGHT) ? 16 : 0; if(tr){ sel_used=1; heading=(heading+tr*n*5/8)&1023; heading_rays(); } }    // third person: hold SELECT + LEFT/RIGHT to turn the camera
-        th=tv=0; if(HIT(K_L)||HIT(K_R)){ sel_used=1; arrow_ship=(arrow_ship+1)%(holding(TL_SCANNER)?4:3); scan_i=-1;
-            if(arrow_ship==3){ int v=scan_vein(); if(v<0){ arrow_ship=0; show_msg("SCAN: NO VEIN ON THIS WORLD"); } else { char b[44]; scpy(b,"SCAN: RICH VEIN: "); scat(b,ore_def[ore_of(po[v].x,po[v].y)].name); show_msg(b); } }
-            else show_msg(arrow_ship==1?"ARROW: TO YOUR SHIP":arrow_ship==2?"ARROW: TO THE NEAREST RESOURCE":"ARROW: TO THE DOOR"); sfx(7); } }
+        th=tv=0; if(HIT(K_L)||HIT(K_R)){ sel_used=1; arrow_ship=surface_guide_next(arrow_ship); scan_i=scan_t=-1;
+            if(arrow_ship==3){ int v=scan_vein(); if(v<0) show_msg("SCAN: NO VEIN ON THIS WORLD"); else { char b[44]; txt_copy(b,sizeof b,"SCAN: RICH VEIN: "); txt_append(b,sizeof b,ore_def[ore_of(po[v].x,po[v].y)].name); show_msg(b); } }
+            else { static const char *const guide_names[7]={"ARROW: TO THE DOOR","ARROW: TO YOUR SHIP","ARROW: TO THE NEAREST RESOURCE","SCAN","ARROW: TO A CAGED FRIEND","ARROW: TO A DRONE OUTPOST","ARROW: TO A RELIC SHRINE"};
+                show_msg(arrow_ship==2 && surface_guide_target(2)<0 ? "NO RESOURCES HERE" : guide_names[arrow_ship]); }
+            sfx(7); } }
     if(kr_mode){}
     else if(cam_fp){                                                                    // first person: left/right turn, L/R step sideways
         int turn = th; th = HELD(K_SEL) ? 0 : HELD(K_R) ? 16 : HELD(K_L) ? -16 : 0;
@@ -917,19 +957,20 @@ sprites:;
         shadow_oam[slot].a0 = ((136-64+dy)&255) | (1<<8)|(1<<9); shadow_oam[slot].a1 = ((188-64)&511) | (29<<9) | (3<<14); shadow_oam[slot].a2 = T_JAW; slot++; }
     }
     // the guide arrow: it circles the bug (or sits at the top of the view) and points the short way to the door or the ship
-    if(!kr_mode){ PObj *t=&po[arrow_ship==1?0:1];
-      if(race_on){ for(int i=0;i<NPO;i++) if(po[i].alive && po[i].kind==O_BEACON){ t=&po[i]; break; } }
-      else if(arrow_ship==3 && holding(TL_SCANNER)){ if(scan_i<0 || !po[scan_i].alive || (frames&63)==0) scan_vein(); if(scan_i>=0) t=&po[scan_i]; }
-      else if(arrow_ship==2){ s32 bd2=0x7FFFFFFF; for(int i=0;i<NPO;i++) if(po[i].alive && po[i].kind>=O_TREE && po[i].kind<=O_FLOWER){ s32 ddx=wrapd(po[i].x-ppx), ddy=wrapd(po[i].y-ppy); s32 d=(ddx<0?-ddx:ddx)+(ddy<0?-ddy:ddy); if(d<bd2){ bd2=d; t=&po[i]; } } }
-      s32 dx=wrapd(t->x-ppx), dy=wrapd(t->y-ppy);
-      if(opt_arrow && (dx<0?-dx:dx)+(dy<0?-dy:dy) > 0x30000){
+    if(!kr_mode){
+      int target=-1;
+      if(race_on){ if(opt_arrow) for(int i=0;i<NPO;i++) if(po[i].alive && po[i].kind==O_BEACON){ target=i; break; } }
+      else if(opt_arrow || (opt_minimap && arrow_ship==3)) target=surface_guide_target(arrow_ship);
+      if(opt_arrow && target>=0){
+      PObj *t=&po[target]; s32 dx=wrapd(t->x-ppx), dy=wrapd(t->y-ppy);
+      if((dx<0?-dx:dx)+(dy<0?-dy:dy) > 0x30000){
           s32 rx=((dx*hcs)>>8)-((dy*hsn)>>8), rz=((dx*hsn)>>8)+((dy*hcs)>>8);       // in camera space: right, and ahead
           s32 l=isqrt((u32)((rx>>8)*(rx>>8)+(rz>>8)*(rz>>8))); if(l<1) l=1;
           s32 ux=(rx>>8)*256/l, uy=-(rz>>8)*256/l;                                  // ahead points up the screen
           set_affine(30, ux, uy, -uy, ux);
           int pulse=(sinx(frames*6)>>12); int cx, cy;
           if(cam_fp){ cx=120+ux*(14+pulse)/256; cy=52+uy*(10+pulse)/256; } else { cx=120+ux*(30+pulse)/256; cy=bug_sy-14+uy*(16+pulse)/256; }
-          shadow_oam[slot].a0 = ((cy-16)&255) | (1<<8)|(1<<9); shadow_oam[slot].a1 = ((cx-16)&511) | (30<<9) | (1<<14); shadow_oam[slot].a2 = T_ARROW; slot++; } }
+          shadow_oam[slot].a0 = ((cy-16)&255) | (1<<8)|(1<<9); shadow_oam[slot].a1 = ((cx-16)&511) | (30<<9) | (1<<14); shadow_oam[slot].a2 = T_ARROW; slot++; } } }
     // everything else, far to near so near things draw on top
     EW static u8 order[NPO]; EW static s32 odz[NPO]; int cnt=0;
     s32 near_z = cam_fp ? (1<<16) : (5<<16);
