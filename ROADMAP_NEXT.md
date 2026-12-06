@@ -3,6 +3,13 @@
 This is the working roadmap after the big 1 Nov 2026 push. It covers all three versions: GBA (the original), GBC (the port) and PC (native, with the side game).
 The older `ROADMAP.md` is the mining roadmap and is still valid for the GBA. Read `pc/DEPTH_PLAN.md` for the side game and `pc/NATIVE_PLAN.md` for the window.
 
+## Bounty office content and active-job navigation — 6 December 2026
+
+- Two new local contracts, rescue missions and relic recovery, are offered only if living cage or shrine objects exist. Requirements are capped to the available objects. Completion comes from the original cage-opening or shrine interaction, with additional one-time pay and no changes to the global rescue/relic systems.
+- The active local job is selected as a new eighth guide mode when accepting work. SELECT + L/R still cycles through the original modes. It tracks unvisited census residents, correct wildlife, mineable resources, the requested ore, race posts, cages or shrines. Delivery-ready navigation changes to the bounty office. The existing checkpoint takes priority in active races.
+- Ore delivery is completed only after the office successfully removes the actual ore, never through a stale HUD count or unrelated job_tick call. Full progress now instructs players to return to the office; the normal payment message is displayed on return to the surface. Existing ordinary job rewards and save layouts remain.
+- Expanded production-source tests for offer bounds, target matching, consumption and idempotent completion; CI verification remains required.
+
 ## Surface expedition navigation — 6 December 2026
 
 - SELECT + L/R now also guides players to the nearest living caged friend, drone outpost or relic shrine, skipping unavailable optional goals. Existing door, ship, resource and scanner modes remain. Racing retains its active checkpoint priority.

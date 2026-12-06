@@ -5,7 +5,7 @@ static int city_cx, city_cy, city_r;                        // the city, in cell
 EW static s16 cvx[NPO], cvy[NPO]; EW static u8 ctim[NPO];  // creatures: where each is heading, and for how long
 typedef struct { u8 body, temper, size, pop, maxpop; u16 col; char name[20]; } Species;   // temper 0 timid, 1 curious, 2 hostile
 static Species spc[2];
-static u8 pq_ore=4; static int pq_type=0, pq_need, pq_have, pq_done, pq_gold;   // the job from the bounty office (0 none, 1 slugs, 2 beetles, 3 fossils, 4 race, 5 census, 6 hunt, 7 ore)
+static u8 pq_ore=4; static int pq_type=0, pq_need, pq_have, pq_done, pq_gold;   // bounty office: 1..10 original jobs, 11 rescue, 12 shrine recovery
 static int race_on=0, race_t=0, race_next=0, race_par=0, race_best=0; static s32 race_x[8], race_y[8]; static int race_n=5, kart_on=0, kart_won=0, kart_boost=100;   // kart_on: the kart race job (8) is being raced; kart_won: it was beaten under par
 static int weather_t=0;
 static int kr_mode=0, kart_req=0;                         // driving a kart (kart.inc): 1 a race, 2 building a track. kart_req: the ship's menu asked for the kart club
@@ -586,18 +586,33 @@ static void local_talk(PObj *o){
 }
 // ---------------------------------------------------------------- the bounty office: a job per planet
 static void job_text(char *b){
-    static const char *const jt[11]={"","SQUASH ","BEAT ","DIG UP ","WIN THE RACE","TALK TO ","HUNT ","MINE ","KART GRAND PRIX","SEARCH ","BRING "};
+    static const char *const jt[13]={"","SQUASH ","BEAT ","DIG UP ","WIN THE RACE","TALK TO ","HUNT ","MINE ","KART GRAND PRIX","SEARCH ","BRING ","RESCUE ","RECOVER "};
     scpy(b,jt[pq_type]); if(pq_type!=4 && pq_type!=8){ ncat(b,pq_need); scat(b," "); }
-    switch(pq_type){ case 1: scat(b,"SLUGS"); break; case 2: scat(b,"BEETLES"); break; case 3: scat(b,"FOSSILS"); break; case 5: scat(b,"DIFFERENT LOCALS"); break; case 9: scat(b,"PLANTS"); break; case 6: scat(b,spc[0].name); scat(b,"S"); break; case 7: scat(b,"ORE NODES"); break; case 10: scat(b,ore_def[pq_ore].name); break; }
+    switch(pq_type){ case 1: scat(b,"SLUGS"); break; case 2: scat(b,"BEETLES"); break; case 3: scat(b,"FOSSILS"); break; case 5: scat(b,"DIFFERENT LOCALS"); break; case 9: scat(b,"PLANTS"); break; case 6: scat(b,spc[0].name); scat(b,"S"); break; case 7: scat(b,"ORE NODES"); break; case 10: scat(b,ore_def[pq_ore].name); break; case 11: scat(b,"CAGED BUGS"); break; case 12: scat(b,"RELICS FROM SHRINES"); break; }
 }
-static void job_tick(void){                                                           // called when a counter moves: pays out the moment the job is done
+static void job_finish(void){
     if(!pq_type || pq_done) return;
-    if(pq_type==4 ? race_best>0 : pq_type==8 ? kart_won : pq_have>=pq_need){ pq_done=1; gold+=pq_gold; fame+=8; gain_xp(10+dlv()*3); st_uniq++; ach_check();
-        char b[40]; scpy(b,"JOB DONE! THE OFFICE WIRED "); ncat(b,pq_gold); scat(b,"G. BEEP."); show_msg(b); sfx(6); save_game(); }
+    pq_done=1; gold+=pq_gold; fame+=8; gain_xp(10+dlv()*3); st_uniq++; ach_check();
+    { char b[40]; txt_copy(b,sizeof b,"JOB DONE! THE OFFICE WIRED "); txt_number(b,sizeof b,pq_gold); txt_append(b,sizeof b,"G. BEEP."); show_msg(b); sfx(6); save_game(); }
+}
+static void job_tick(void){
+    /* The inventory count is only progress, not proof of delivery.
+       An unrelated talk, race or pickup must never pay an ore delivery. */
+    if(!pq_type || pq_done || pq_type==10) return;
+    if(pq_type==4 ? race_best>0 : pq_type==8 ? kart_won : pq_have>=pq_need) job_finish();
+}
+static int job_deliver(void){
+    if(pq_type!=10 || pq_done || pq_need<=0 || pq_ore>=NORE) return 0;
+    pq_have=ore_n[pq_ore];
+    if(pq_have<pq_need || !ore_take(pq_ore,pq_need)) return 0;
+    pq_have=pq_need; job_finish(); return 1;
+}
+static void job_recovery_credit(int type){
+    if(pq_type==type && !pq_done && pq_have<pq_need){ pq_have++; job_tick(); }
 }
 /* Build the menu from the actual remaining resources on the planet.
    The counters are temporary menu state; no extra object or save slots. */
-EW static u8 pb_count[11],pb_choices[10],pb_ore;
+EW static u8 pb_count[13],pb_choices[12],pb_ore;
 static void local_offer_count(u8 *count,int kind,int var,int mineable){
     switch(kind){
     case O_SLUG:count[1]++;break;
@@ -608,11 +623,13 @@ static void local_offer_count(u8 *count,int kind,int var,int mineable){
     case O_CRIT:if(var==0)count[6]++;break;
     case O_TREE:case O_ROCK:case O_WEB:case O_FLOWER:if(mineable)count[7]++;break;
     case O_PLANT:count[9]++;break;
+    case O_CAGE:count[11]++;break;
+    case O_SHRINE:count[12]++;break;
     }
 }
 static int local_offer_need(int type,int available,int extra){
-    static const u8 need[11]={0,3,1,1,1,3,2,3,1,4,3};
-    if(type<1||type>10||available<1)return 0;
+    static const u8 need[13]={0,3,1,1,1,3,2,3,1,4,3,2,1};
+    if(type<1||type>12||available<1)return 0;
     int n=need[type]+((type==1||type==5||type==7||type==9)?extra:0);
     return n>available?available:n;
 }
@@ -630,11 +647,11 @@ static int local_offer_prepare(void){
     pb_ore=4;
     for(int o=4;o<NORE;o++)if(ore_available[o]>0&&ore_available[o]>=ore_available[pb_ore])pb_ore=(u8)o;
     pb_count[10]=(u8)(ore_available[pb_ore]>9?9:ore_available[pb_ore]);
-    for(int t=1;t<=10;t++)if(pb_count[t])pb_choices[n++]=(u8)t;
+    for(int t=1;t<=12;t++)if(pb_count[t])pb_choices[n++]=(u8)t;
     return n;
 }
 static void local_offer_row(int row,char *b,int *c){
-    static const char *const name[11]={"","SLUG HUNT","BEETLE HUNT","FOSSIL SEARCH","FOOT RACE","TOWN CENSUS","WILDLIFE HUNT","RESOURCE SURVEY","KART RACE","FORAGE","ORE DELIVERY"};
+    static const char *const name[13]={"","SLUG HUNT","BEETLE HUNT","FOSSIL SEARCH","FOOT RACE","TOWN CENSUS","WILDLIFE HUNT","RESOURCE SURVEY","KART RACE","FORAGE","ORE DELIVERY","RESCUE MISSION","RELIC RECOVERY"};
     int type=pb_choices[row];scpy(b,name[type]);
     if(type==10){scat(b,": ");scat(b,ore_def[pb_ore].name);}
     else if(type!=4&&type!=8){scat(b,"  AVAILABLE ");ncat(b,pb_count[type]);}
@@ -642,7 +659,7 @@ static void local_offer_row(int row,char *b,int *c){
 }
 static void bounty_office(volatile u16 *pg){
     const char *ln[4]; char j[48], p[40];
-    if(pq_type==10 && !pq_done){ pq_have=ore_n[pq_ore]; if(pq_have>=pq_need){ ore_take(pq_ore,pq_need); pq_have=pq_need; job_tick(); } }       // a delivery job: hand the ore over here
+    if(job_deliver()) return; // return to the surface to show the actual payment
     if(pq_type && !pq_done){ job_text(j); scpy(p,"SO FAR: "); if(pq_type==4||pq_type==8) scat(p, (pq_type==8?kart_won:race_best)?"WON":"NOT YET"); else { ncat(p,pq_have); scat(p,"/"); ncat(p,pq_need); }
         ln[0]="YOUR JOB IS STILL OPEN:"; ln[1]=j; ln[2]=p; card(pg,"BOUNTY OFFICE",ln,3);
         if(confirm(pg,"ABANDON THIS LOCAL JOB?","NO REWARD FOR UNFINISHED WORK")){pq_type=0;pq_done=0;}return; }
@@ -654,11 +671,13 @@ static void bounty_office(volatile u16 *pg){
     pq_type=pb_choices[sel];pq_need=local_offer_need(pq_type,pb_count[pq_type],wr(3));
     pq_have=0; if(pq_type==5) local_job_reset();
     if(pq_type==10){pq_ore=pb_ore;pq_need=pb_count[10]<3?pb_count[10]:3;}
-    pq_done=0;
+    pq_done=0; arrow_ship=7; // select the active-job guide; SELECT + L/R still cycles freely
     pq_gold=20+dlv()*8+pq_need*6+(pq_type==4?30:pq_type==8?70:0);
     if(pq_type==10)pq_gold=20+dlv()*4+pq_need*ore_def[pq_ore].price*2;
+    else if(pq_type==11)pq_gold+=25*pq_need;
+    else if(pq_type==12)pq_gold+=40*pq_need;
     job_text(j); scpy(p,"PAYS "); ncat(p,pq_gold); scat(p,"G AND FAME. WE WIRE IT. BEEP.");
-    ln[0]="THE CLERK SLIDES YOU A NOTE:"; ln[1]=j; ln[2]=p; ln[3]= pq_type==8 ? "GO TO THE RACE POST. B = BOOST. BEAT THE PAR" : "(IT IS PAID WHEN IT IS DONE. NO TRIPS BACK)"; card(pg,"BOUNTY OFFICE",ln,4); sfx(2);
+    ln[0]="THE CLERK SLIDES YOU A NOTE:"; ln[1]=j; ln[2]=p; ln[3]= pq_type==10 ? "BRING THE ORE BACK HERE TO GET PAID." : pq_type==8 ? "GO TO THE RACE POST. B = BOOST. BEAT THE PAR" : "FOLLOW THE JOB ARROW. PAYMENT IS AUTOMATIC."; card(pg,"BOUNTY OFFICE",ln,4); sfx(2);
 }
 // ---------------------------------------------------------------- the market and the cantina
 static int mk_sell[8], mk_n; static int mk_buy[3];

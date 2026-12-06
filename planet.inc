@@ -686,6 +686,45 @@ static int surface_nearest(int first,int last){
     }
     return best;
 }
+/* Match only objects that actually advance the posted local job. Ore
+   deliveries point to the office once enough of the required ore is held. */
+static int surface_job_match(const PObj *o,int deliver,int tool){
+    if(!o->alive) return 0;
+    switch(pq_type){
+        case 1: return o->kind==O_SLUG;
+        case 2: return o->kind==O_BEETLE;
+        case 3: return o->kind==O_FOSSIL && o->hp;
+        case 4: case 8: return o->kind==O_RACE;
+        case 5: return o->kind==O_LOCAL && !(o->var&LOCAL_VISITED);
+        case 6: return o->kind==O_CRIT && o->var==0;
+        case 7:
+            if(o->kind<O_TREE || o->kind>O_FLOWER) return 0;
+            if(o->kind==O_ROCK){ int ore=ore_of(o->x,o->y); return ore<0 || ore_need_tool(ore)<=tool; }
+            return 1;
+        case 9: return o->kind==O_PLANT;
+        case 10:
+            if(deliver) return o->kind==O_OFFICE;
+            if(o->kind==O_ROCK){ int ore=ore_of(o->x,o->y); return ore==pq_ore && ore_need_tool(ore)<=tool; }
+            return 0;
+        case 11: return o->kind==O_CAGE;
+        case 12: return o->kind==O_SHRINE;
+        default: return 0;
+    }
+}
+static int surface_job_target(void){
+    if(!pq_type || pq_done) return -1;
+    int deliver=pq_type==10 && ore_n[pq_ore]>=pq_need;
+    int tool=(pq_type==7 || (pq_type==10 && !deliver)) ? ore_tool_eff() : 0;
+    int best=-1; s32 bd=0x7FFFFFFF;
+    /* Distance first: expensive ore classification is needed only for a
+       candidate that could improve the current nearest valid target. */
+    for(int i=0;i<NPO;i++) if(po[i].alive){
+        s32 dx=wrapd(po[i].x-ppx),dy=wrapd(po[i].y-ppy);
+        s32 d=(dx<0?-dx:dx)+(dy<0?-dy:dy);
+        if(d<bd && surface_job_match(&po[i],deliver,tool)){bd=d;best=i;}
+    }
+    return best;
+}
 static int surface_guide_target(int mode){
     switch(mode){
         case 0: return po[1].alive && po[1].kind==O_DOOR ? 1 : -1;
@@ -695,13 +734,14 @@ static int surface_guide_target(int mode){
         case 4: return surface_nearest(O_CAGE,O_CAGE);
         case 5: return surface_nearest(O_BASE,O_BASE);
         case 6: return surface_nearest(O_SHRINE,O_SHRINE);
+        case 7: return surface_job_target();
         default: return -1;
     }
 }
 static int surface_guide_next(int current){
-    int mode=current>=0 && current<7 ? current : 0;
-    for(int i=0;i<7;i++){
-        mode=(mode+1)%7;
+    int mode=current>=0 && current<8 ? current : 0;
+    for(int i=0;i<8;i++){
+        mode=(mode+1)%8;
         if(mode<3 || (mode==3 ? holding(TL_SCANNER) : surface_guide_target(mode)>=0)) return mode;
     }
     return 0;
@@ -757,7 +797,7 @@ static void planet_frame(void){
     if(HELD(K_SEL) && !kr_mode){ if(!cam_fp){ int tr = HELD(K_LEFT) ? -16 : HELD(K_RIGHT) ? 16 : 0; if(tr){ sel_used=1; heading=(heading+tr*n*5/8)&1023; heading_rays(); } }    // third person: hold SELECT + LEFT/RIGHT to turn the camera
         th=tv=0; if(HIT(K_L)||HIT(K_R)){ sel_used=1; arrow_ship=surface_guide_next(arrow_ship); scan_i=scan_t=-1;
             if(arrow_ship==3){ int v=scan_vein(); if(v<0) show_msg("SCAN: NO VEIN ON THIS WORLD"); else { char b[44]; txt_copy(b,sizeof b,"SCAN: RICH VEIN: "); txt_append(b,sizeof b,ore_def[ore_of(po[v].x,po[v].y)].name); show_msg(b); } }
-            else { static const char *const guide_names[7]={"ARROW: TO THE DOOR","ARROW: TO YOUR SHIP","ARROW: TO THE NEAREST RESOURCE","SCAN","ARROW: TO A CAGED FRIEND","ARROW: TO A DRONE OUTPOST","ARROW: TO A RELIC SHRINE"};
+            else { static const char *const guide_names[8]={"ARROW: TO THE DOOR","ARROW: TO YOUR SHIP","ARROW: TO THE NEAREST RESOURCE","SCAN","ARROW: TO A CAGED FRIEND","ARROW: TO A DRONE OUTPOST","ARROW: TO A RELIC SHRINE","ARROW: TO THE ACTIVE LOCAL JOB"};
                 show_msg(arrow_ship==2 && surface_guide_target(2)<0 ? "NO RESOURCES HERE" : guide_names[arrow_ship]); }
             sfx(7); } }
     if(kr_mode){}
@@ -812,7 +852,7 @@ static void planet_frame(void){
                 { hdma_on=0; int r=shop_menu();
                   planet_hud(); if(!r){ save_game(); show_msg(opt_autosave?"GAME SAVED":""); p_last=vbl_count; if(kart_req){ kart_req=0; kart_menu(0); } return; }
                   save_game(); launch_flag=r; return; }
-            case O_CAGE: po[best].alive=0; free_bug(rndi(8)<2?BUG_PILL:rndi(6)); break;
+            case O_CAGE: po[best].alive=0; free_bug(rndi(8)<2?BUG_PILL:rndi(6)); job_recovery_credit(11); break;
             case O_SLUG: po[best].alive=0; gold+=5; show_msg("SQUASH! +5 GOLD"); gain_xp(3+dlv()); sfx(9); if(pq_type==1){ pq_have++; job_tick(); } break;
             case O_MARKET: { oam_hide_all(); oam_flush(); in_menu++; market(VISPG); in_menu--; planet_hud(); p_last=vbl_count; return; }
             case O_CANTINA: { oam_hide_all(); oam_flush(); in_menu++; cantina(VISPG); in_menu--; planet_hud(); p_last=vbl_count; return; }
@@ -821,7 +861,7 @@ static void planet_frame(void){
                 ln[0]=kn[(po[best].x>>16)%6]; ln[1]=po[best].hp ? "SOMETHING ROLLS OUT UNDER THE DOOR: 10G" : "..."; if(po[best].hp){ po[best].hp=0; gold+=10; sfx(7); }
                 card(VISPG,"A HOUSE",ln,2); planet_hud(); p_last=vbl_count; return; }
             case O_LOCAL: { oam_hide_all(); oam_flush(); local_talk(&po[best]); job_tick(); planet_hud(); p_last=vbl_count; return; }
-            case O_SHRINE: { oam_hide_all(); oam_flush(); po[best].alive=0; relic_found(); planet_hud(); p_last=vbl_count; return; }
+            case O_SHRINE: { oam_hide_all(); oam_flush(); po[best].alive=0; relic_found(); job_recovery_credit(12); planet_hud(); p_last=vbl_count; return; }
             case O_RACE: if(race_on){ race_on=0; kart_on=0; for(int i=0;i<NPO;i++) if(po[i].kind==O_BEACON) po[i].alive=0; show_msg("RACE CALLED OFF"); } else { kart_menu(1); return; } break;   // the race post: the kart club (kart2.inc)
             case O_RUIN: if(!po[best].hp){ show_msg("THE STONES ARE QUIET NOW"); break; } { oam_hide_all(); oam_flush(); ruin_visit(VISPG,&po[best]); planet_hud(); p_last=vbl_count; return; }
             case O_FOSSIL: { PObj *o=&po[best]; sfx(12); mine_t=8; if(--o->hp>0){ char b[40]; scpy(b,"DIG... "); ncat(b,o->hp); scat(b," MORE"); show_msg(b); break; }
@@ -904,7 +944,10 @@ static void planet_frame(void){
       else if(pk>=0 && opt_hints){ char cb[40]; const char *s=pt[pk]; if(pk==O_ROCK){ int ov=ore_of(po[best].x,po[best].y); if(ov>=0){ scpy(cb,"A: MINE "); scat(cb,oq_name[ore_quality(po[best].x,po[best].y)]); scat(cb,ore_def[ov].name); scat(cb," VEIN"); if(ore_tool_eff()<ore_need_tool(ov)){ scat(cb," (NEEDS "); scat(cb,ore_tool_name[ore_need_tool(ov)]); scat(cb,")"); } s=cb; } } if(pk==O_CRIT){ scpy(cb,"A: CATCH THE "); scat(cb,spc[po[best].var].name); s=cb; } else if(pk==O_DOOR && portal_depth>0){ scpy(cb,"A: PORTAL BACK TO B"); ncat(cb,portal_depth); s=cb; } stext(pg,120-textlen(s)*2,msg_timer?38:26,s,C_GOLD); }
       if(kr_mode || FILM){}
       else if(race_on){ char rb[40]; scpy(rb,kart_on?"KART ":"RACE "); ncat(rb,race_t/60); scat(rb,kart_on?"S  GATE ":"S  FLAG "); ncat(rb,race_next+1); scat(rb,"/"); ncat(rb,race_n); if(kart_on){ scat(rb,"  PAR "); ncat(rb,race_par/60); scat(rb,"S"); rect(pg,4,146,50,3,C_DGREY); if(kart_boost>0) rect(pg,4,146,kart_boost/2,3,kart_boost>20?C_GOLD:C_RED); } stext(pg,4,151,rb,C_CYAN); }
-      else if(pq_type && !pq_done){ char jb[48]; if(pq_type==10) pq_have=ore_n[pq_ore]; scpy(jb,"JOB: "); { char t2[40]; job_text(t2); scat(jb,t2); } if(pq_type!=4 && pq_type!=8){ scat(jb," "); ncat(jb,pq_have); scat(jb,"/"); ncat(jb,pq_need); } stext(pg,4,151,jb,C_GOLD); }
+      else if(pq_type && !pq_done){ char jb[48]; if(pq_type==10) pq_have=ore_n[pq_ore]; txt_copy(jb,sizeof jb,"JOB: ");
+          if(pq_type==10 && pq_have>=pq_need) txt_append(jb,sizeof jb,"RETURN TO BOUNTY OFFICE");
+          else { char t2[40]; job_text(t2); txt_append(jb,sizeof jb,t2); if(pq_type!=4 && pq_type!=8){ txt_append(jb,sizeof jb," "); txt_number(jb,sizeof jb,pq_have); txt_append(jb,sizeof jb,"/"); txt_number(jb,sizeof jb,pq_need); } }
+          stext(pg,4,151,jb,C_GOLD); }
 #ifdef TEST_GEN
       { char gb[48]; scpy(gb,"GEN "); ncat(gb,(int)(gen_cyc/16780)); scat(gb,"MS OCT "); ncat(gb,(int)(oct_cyc/16780)); scat(gb," COL "); ncat(gb,(int)(col_cyc/16780)); scat(gb," CITY "); ncat(gb,(int)(city_cyc/16780)); stext(pg,4,130,"",C_RED); { char g2[40]; scpy(g2,"NRM "); ncat(g2,(int)(nrm_cyc/16780)); scat(g2," SMO "); ncat(g2,(int)(smo_cyc/16780)); stext(pg,4,40,g2,C_RED); } stext(pg,4,140,gb,C_RED); }
 #endif

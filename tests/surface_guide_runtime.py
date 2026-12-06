@@ -21,8 +21,12 @@ typedef int32_t s32;typedef uint32_t u32;
 #define TW 128
 #define NPO 160
 enum{O_DOOR,O_SHIP,O_CAGE,O_SLUG,O_PLANT,O_TREE,O_ROCK,O_WEB,O_FLOWER,O_BASE,O_MARKET,O_CANTINA,O_OFFICE,O_RACE,O_HOME,O_LOCAL,O_FOSSIL,O_RUIN,O_BEETLE,O_CRIT,O_SHRINE,O_BEACON};
-typedef struct{int kind,alive;s32 x,y;} PObj; static PObj po[NPO]; static int frames,scanner,ore_calls;static s32 ppx,ppy;static const struct{int tier;}ore_def[]={{1},{2},{3}};
+typedef struct{int kind,alive;s32 x,y;int hp,var;} PObj; static PObj po[NPO]; static int frames,scanner,ore_calls;static s32 ppx,ppy;static const struct{int tier;}ore_def[]={{1},{2},{3}};
 #define TL_SCANNER 0
+#define LOCAL_VISITED 0x80u
+static int pq_type,pq_done,pq_need,pq_ore,ore_n[12],tool;
+static int ore_need_tool(int o){return o==2?2:1;}
+static int ore_tool_eff(void){return tool;}
 static int holding(int tool){(void)tool;return scanner;}
 static int ore_of(s32 x,s32 y){(void)y;ore_calls++;int v=(x>>16)&3;return v==3?-1:v;}
 """
@@ -43,7 +47,27 @@ int main(void){
     scan_i=NPO+1;scan_t=frames;assert(scan_target()==6);
     po[0].alive=0;po[1].alive=0;po[6].alive=0;
     assert(surface_guide_target(0)==-1&&surface_guide_target(1)==-1&&surface_guide_target(2)==-1);
-    puts("Surface guide: all seven modes, wrapped nearest target, consumed targets, scanner tick throttling, reused object slots and clock reset PASS");
+    memset(po,0,sizeof po);ppx=ppy=0;
+    po[0]=(PObj){.kind=O_LOCAL,.alive=1,.x=1<<16,.var=LOCAL_VISITED};
+    po[1]=(PObj){.kind=O_LOCAL,.alive=1,.x=2<<16};
+    po[2]=(PObj){.kind=O_CRIT,.alive=1,.x=1<<16,.var=1};
+    po[3]=(PObj){.kind=O_CRIT,.alive=1,.x=3<<16};
+    po[4]=(PObj){.kind=O_CAGE,.alive=1,.x=127<<16};
+    po[5]=(PObj){.kind=O_SHRINE,.alive=1,.x=5<<16};
+    po[6]=(PObj){.kind=O_ROCK,.alive=1,.x=2<<16};
+    po[7]=(PObj){.kind=O_TREE,.alive=1,.x=4<<16};
+    po[8]=(PObj){.kind=O_OFFICE,.alive=1,.x=8<<16};
+    po[9]=(PObj){.kind=O_ROCK,.alive=1,.x=1<<16};
+    pq_type=5;assert(surface_guide_target(7)==1);po[1].var=LOCAL_VISITED;assert(surface_guide_target(7)==-1);
+    pq_type=6;assert(surface_guide_target(7)==3);
+    pq_type=11;assert(surface_guide_target(7)==4);assert(surface_guide_next(6)==7);
+    po[4].alive=0;assert(surface_guide_target(7)==-1);
+    pq_type=12;assert(surface_guide_target(7)==5);pq_done=1;assert(surface_guide_target(7)==-1);pq_done=0;
+    pq_type=7;tool=0;assert(surface_guide_target(7)==7);tool=2;assert(surface_guide_target(7)==9);
+    pq_type=10;pq_ore=2;pq_need=2;tool=1;assert(surface_guide_target(7)==-1);tool=2;assert(surface_guide_target(7)==6);
+    ore_n[2]=2;assert(surface_guide_target(7)==8);ore_n[2]=1;assert(surface_guide_target(7)==6);
+    pq_done=1;assert(surface_guide_target(7)==-1);pq_done=0;
+    puts("Surface guide: eight modes, original targets and scanner bounds, job matching and delivery return PASS");
 }
 """
 state=re.search(r"static int scan_i=-1, scan_t=-1;",src).group()
@@ -53,6 +77,6 @@ assert "target=surface_guide_target(arrow_ship)" in src
 assert "if(opt_arrow && target>=0)" in src
 with tempfile.TemporaryDirectory() as td:
     c=Path(td)/"guide.c";exe=Path(td)/"guide"
-    c.write_text(prefix+state+"\n"+"\n".join(extract(m) for m in ("static s32 wrapd(","static int scan_vein(","static int scan_target(","static int surface_nearest(","static int surface_guide_target(","static int surface_guide_next("))+checks)
+    c.write_text(prefix+state+"\n"+"\n".join(extract(m) for m in ("static s32 wrapd(","static int scan_vein(","static int scan_target(","static int surface_nearest(","static int surface_job_match(","static int surface_job_target(","static int surface_guide_target(","static int surface_guide_next("))+checks)
     subprocess.run(["cc","-std=c11","-O1","-Wall","-Wextra","-fsanitize=address,undefined","-fno-sanitize-recover=all","-fno-pie","-no-pie",str(c),"-o",str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
