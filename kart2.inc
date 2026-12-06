@@ -110,7 +110,7 @@ static void kart_results(void){
     if(nrc>1){ kst_races++; if(me==1&&!rc[0].out) kst_wins++; if(me<=3&&!rc[0].out) kst_pods++;
         if(k_type!=1){ static const u8 pc[NRC]={100,60,40,20,5,5,5,5,3,3,3,3}; prize=base*pc[me-1]/100; }
         if(k_type==1) for(int i=0;i<nrc;i++) rc[ord[i]].pts+=cpts[i];
-        if(me==1 && pq_type==8 && !pq_done){ kart_won=1; job_tick(); }
+        if(me==1 && rc[0].fin && !rc[0].out && pq_type==8 && !pq_done){ kart_won=1; job_event_credit(8); }
         if(kst_wins>=10) kown[KP_TOP]|=1u<<15; }
     else { int t=rc[0].ftime, par=k_par(); medal = t<=par ? 3 : t<=par*112/100 ? 2 : t<=par*130/100 ? 1 : 0; if(medal==3) kst_tt++; prize = medal ? base*medal/3 : 0; }
     if(kart_record_eligible(rc[0].fin,rc[0].out,k_type,rc[0].ftime)){ if(k_rec>=0){ KRec r; if(krec_get(k_rec,&r)){ if(!r.best || rc[0].ftime<r.best) r.best=rc[0].ftime; if(medal>r.medal) r.medal=(u8)medal; r.runs++; krec_put(k_rec,&r); } }

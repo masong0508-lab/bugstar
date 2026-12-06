@@ -76,9 +76,12 @@ int main(void){
 assert "if(!o->alive)continue;" in func(town,"static int local_offer_prepare(")
 assert "if(list_pick(pg,\"CHOOSE LOCAL WORK\"" in town
 assert "ctim[best]=0" in planet and "ore_nav_reset();" in planet
-assert "free_bug(rndi(8)<2?BUG_PILL:rndi(6)); job_recovery_credit(11);" in planet
-assert "relic_found(); job_recovery_credit(12);" in planet
+assert "free_bug(rndi(8)<2?BUG_PILL:rndi(6)); job_event_credit(11);" in planet
+assert "relic_found(); job_event_credit(12);" in planet
 assert "if(job_deliver()) return;" in town
+assert "job_event_credit(kart_on?8:4)" in town
+kart=(root/"kart2.inc").read_text()
+assert "if(me==1 && rc[0].fin && !rc[0].out && pq_type==8 && !pq_done){ kart_won=1; job_event_credit(8); }" in kart
 with tempfile.TemporaryDirectory() as td:
     c=Path(td)/"test.c";exe=Path(td)/"test"
     c.write_text(prefix+tables+"\n"+"\n".join(func(town,x) for x in ("static void local_offer_count(","static int local_offer_need(","static int local_offer_prepare("))+"\n"+func(ore,"static int ore_pick_cached(")+cases)
@@ -116,17 +119,21 @@ int main(void){
     assert(job_deliver()&&pq_done&&gold==125&&ore_n[6]==2&&saves==1);
     assert(!job_deliver());job_tick();assert(gold==125&&saves==1&&ore_n[6]==2);
     pq_type=11;pq_done=0;pq_have=0;pq_need=2;pq_gold=30;
-    job_recovery_credit(12);assert(!pq_have);job_recovery_credit(11);assert(pq_have==1&&!pq_done);
-    job_recovery_credit(11);job_recovery_credit(11);assert(pq_done&&pq_have==2&&gold==155&&saves==2);
-    pq_type=12;pq_done=0;pq_need=1;pq_have=0;pq_gold=40;job_recovery_credit(12);job_recovery_credit(12);
+    job_event_credit(12);assert(!pq_have);job_event_credit(11);assert(pq_have==1&&!pq_done);
+    job_event_credit(11);job_event_credit(11);assert(pq_done&&pq_have==2&&gold==155&&saves==2);
+    pq_type=12;pq_done=0;pq_need=1;pq_have=0;pq_gold=40;job_event_credit(12);job_event_credit(12);
     assert(pq_done&&pq_have==1&&gold==195&&saves==3&&fame==24&&st_uniq==3&&checks==3&&xp==39);
-    pq_type=4;pq_done=0;pq_have=0;pq_gold=10;job_tick();assert(!pq_done);race_best=1;job_tick();assert(pq_done&&gold==205);
-    pq_type=8;pq_done=0;pq_gold=11;job_tick();assert(!pq_done);kart_won=1;job_tick();assert(pq_done&&gold==216);
+    pq_type=4;pq_done=0;pq_have=0;pq_need=1;pq_gold=10;race_best=1;kart_won=1;
+    job_tick();assert(!pq_done&&gold==195);job_event_credit(8);assert(!pq_done&&!pq_have);
+    job_event_credit(4);job_event_credit(4);assert(pq_done&&gold==205);
+    pq_type=8;pq_done=0;pq_have=0;pq_gold=11;job_tick();assert(!pq_done);
+    job_event_credit(4);assert(!pq_done);job_event_credit(8);job_event_credit(8);assert(pq_done&&gold==216);
+    assert(race_best==1&&kart_won==1&&saves==5);
     puts("Delivery consumption, one-time rescue/shrine rewards and original race completion PASS");
 }
 """
 with tempfile.TemporaryDirectory() as td:
     c=Path(td)/"payout.c";exe=Path(td)/"payout"
-    c.write_text(payout_prefix+"\n".join(func(town,x) for x in ("static void job_finish(","static void job_tick(","static int job_deliver(","static void job_recovery_credit("))+payout_cases)
+    c.write_text(payout_prefix+"\n".join(func(town,x) for x in ("static void job_finish(","static void job_tick(","static int job_deliver(","static void job_event_credit("))+payout_cases)
     subprocess.run(["cc","-std=c11","-O1","-Wall","-Wextra","-Werror","-fsanitize=address,undefined","-fno-sanitize-recover=all","-fno-pie","-no-pie",str(c),"-o",str(exe)],check=True)
     subprocess.run([str(exe)],check=True)

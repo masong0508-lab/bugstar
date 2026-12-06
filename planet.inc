@@ -712,13 +712,17 @@ static int surface_job_match(const PObj *o,int deliver,int tool){
     }
 }
 static int surface_job_target(void){
-    if(!pq_type || pq_done) return -1;
+    if(pq_type<1 || pq_type>12 || pq_done || pq_need<=0) return -1;
+    if(pq_type==10 && pq_ore>=NORE) return -1;
     int deliver=pq_type==10 && ore_n[pq_ore]>=pq_need;
     int tool=(pq_type==7 || (pq_type==10 && !deliver)) ? ore_tool_eff() : 0;
+    static const unsigned char job_kind[13]={0,O_SLUG,O_BEETLE,O_FOSSIL,O_RACE,O_LOCAL,O_CRIT,O_TREE,O_RACE,O_PLANT,O_ROCK,O_CAGE,O_SHRINE};
+    int lo=deliver?O_OFFICE:job_kind[pq_type], hi=pq_type==7?O_FLOWER:lo;
     int best=-1; s32 bd=0x7FFFFFFF;
-    /* Distance first: expensive ore classification is needed only for a
-       candidate that could improve the current nearest valid target. */
-    for(int i=0;i<NPO;i++) if(po[i].alive){
+    /* Filter unrelated objects before wrapping distances; classify ore
+       only when a remaining candidate could improve the nearest target.
+       The original matching rules still decide actual eligibility. */
+    for(int i=0;i<NPO;i++) if(po[i].alive && po[i].kind>=lo && po[i].kind<=hi){
         s32 dx=wrapd(po[i].x-ppx),dy=wrapd(po[i].y-ppy);
         s32 d=(dx<0?-dx:dx)+(dy<0?-dy:dy);
         if(d<bd && surface_job_match(&po[i],deliver,tool)){bd=d;best=i;}
@@ -852,7 +856,7 @@ static void planet_frame(void){
                 { hdma_on=0; int r=shop_menu();
                   planet_hud(); if(!r){ save_game(); show_msg(opt_autosave?"GAME SAVED":""); p_last=vbl_count; if(kart_req){ kart_req=0; kart_menu(0); } return; }
                   save_game(); launch_flag=r; return; }
-            case O_CAGE: po[best].alive=0; free_bug(rndi(8)<2?BUG_PILL:rndi(6)); job_recovery_credit(11); break;
+            case O_CAGE: po[best].alive=0; free_bug(rndi(8)<2?BUG_PILL:rndi(6)); job_event_credit(11); break;
             case O_SLUG: po[best].alive=0; gold+=5; show_msg("SQUASH! +5 GOLD"); gain_xp(3+dlv()); sfx(9); if(pq_type==1){ pq_have++; job_tick(); } break;
             case O_MARKET: { oam_hide_all(); oam_flush(); in_menu++; market(VISPG); in_menu--; planet_hud(); p_last=vbl_count; return; }
             case O_CANTINA: { oam_hide_all(); oam_flush(); in_menu++; cantina(VISPG); in_menu--; planet_hud(); p_last=vbl_count; return; }
@@ -861,7 +865,7 @@ static void planet_frame(void){
                 ln[0]=kn[(po[best].x>>16)%6]; ln[1]=po[best].hp ? "SOMETHING ROLLS OUT UNDER THE DOOR: 10G" : "..."; if(po[best].hp){ po[best].hp=0; gold+=10; sfx(7); }
                 card(VISPG,"A HOUSE",ln,2); planet_hud(); p_last=vbl_count; return; }
             case O_LOCAL: { oam_hide_all(); oam_flush(); local_talk(&po[best]); job_tick(); planet_hud(); p_last=vbl_count; return; }
-            case O_SHRINE: { oam_hide_all(); oam_flush(); po[best].alive=0; relic_found(); job_recovery_credit(12); planet_hud(); p_last=vbl_count; return; }
+            case O_SHRINE: { oam_hide_all(); oam_flush(); po[best].alive=0; relic_found(); job_event_credit(12); planet_hud(); p_last=vbl_count; return; }
             case O_RACE: if(race_on){ race_on=0; kart_on=0; for(int i=0;i<NPO;i++) if(po[i].kind==O_BEACON) po[i].alive=0; show_msg("RACE CALLED OFF"); } else { kart_menu(1); return; } break;   // the race post: the kart club (kart2.inc)
             case O_RUIN: if(!po[best].hp){ show_msg("THE STONES ARE QUIET NOW"); break; } { oam_hide_all(); oam_flush(); ruin_visit(VISPG,&po[best]); planet_hud(); p_last=vbl_count; return; }
             case O_FOSSIL: { PObj *o=&po[best]; sfx(12); mine_t=8; if(--o->hp>0){ char b[40]; scpy(b,"DIG... "); ncat(b,o->hp); scat(b," MORE"); show_msg(b); break; }

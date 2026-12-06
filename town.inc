@@ -599,7 +599,8 @@ static void job_tick(void){
     /* The inventory count is only progress, not proof of delivery.
        An unrelated talk, race or pickup must never pay an ore delivery. */
     if(!pq_type || pq_done || pq_type==10) return;
-    if(pq_type==4 ? race_best>0 : pq_type==8 ? kart_won : pq_have>=pq_need) job_finish();
+    /* Only progress recorded AFTER acceptance counts, including race wins. */
+    if(pq_have>=pq_need) job_finish();
 }
 static int job_deliver(void){
     if(pq_type!=10 || pq_done || pq_need<=0 || pq_ore>=NORE) return 0;
@@ -607,7 +608,7 @@ static int job_deliver(void){
     if(pq_have<pq_need || !ore_take(pq_ore,pq_need)) return 0;
     pq_have=pq_need; job_finish(); return 1;
 }
-static void job_recovery_credit(int type){
+static void job_event_credit(int type){
     if(pq_type==type && !pq_done && pq_have<pq_need){ pq_have++; job_tick(); }
 }
 /* Build the menu from the actual remaining resources on the planet.
@@ -660,7 +661,7 @@ static void local_offer_row(int row,char *b,int *c){
 static void bounty_office(volatile u16 *pg){
     const char *ln[4]; char j[48], p[40];
     if(job_deliver()) return; // return to the surface to show the actual payment
-    if(pq_type && !pq_done){ job_text(j); scpy(p,"SO FAR: "); if(pq_type==4||pq_type==8) scat(p, (pq_type==8?kart_won:race_best)?"WON":"NOT YET"); else { ncat(p,pq_have); scat(p,"/"); ncat(p,pq_need); }
+    if(pq_type && !pq_done){ job_text(j); scpy(p,"SO FAR: "); if(pq_type==4||pq_type==8) scat(p, pq_have>=pq_need?"WON":"NOT YET"); else { ncat(p,pq_have); scat(p,"/"); ncat(p,pq_need); }
         ln[0]="YOUR JOB IS STILL OPEN:"; ln[1]=j; ln[2]=p; card(pg,"BOUNTY OFFICE",ln,3);
         if(confirm(pg,"ABANDON THIS LOCAL JOB?","NO REWARD FOR UNFINISHED WORK")){pq_type=0;pq_done=0;}return; }
     // Choose a viable activity instead of accepting a random or impossible job.
@@ -677,7 +678,7 @@ static void bounty_office(volatile u16 *pg){
     else if(pq_type==11)pq_gold+=25*pq_need;
     else if(pq_type==12)pq_gold+=40*pq_need;
     job_text(j); scpy(p,"PAYS "); ncat(p,pq_gold); scat(p,"G AND FAME. WE WIRE IT. BEEP.");
-    ln[0]="THE CLERK SLIDES YOU A NOTE:"; ln[1]=j; ln[2]=p; ln[3]= pq_type==10 ? "BRING THE ORE BACK HERE TO GET PAID." : pq_type==8 ? "GO TO THE RACE POST. B = BOOST. BEAT THE PAR" : "FOLLOW THE JOB ARROW. PAYMENT IS AUTOMATIC."; card(pg,"BOUNTY OFFICE",ln,4); sfx(2);
+    ln[0]="THE CLERK SLIDES YOU A NOTE:"; ln[1]=j; ln[2]=p; ln[3]= pq_type==10 ? "BRING THE ORE BACK HERE TO GET PAID." : pq_type==8 ? "AT THE RACE POST, WIN A KART RACE." : pq_type==4 ? "AT THE RACE POST, PICK FOOT RACE." : "FOLLOW THE JOB ARROW. PAYMENT IS AUTOMATIC."; card(pg,"BOUNTY OFFICE",ln,4); sfx(2);
 }
 // ---------------------------------------------------------------- the market and the cantina
 static int mk_sell[8], mk_n; static int mk_buy[3];
@@ -797,7 +798,7 @@ static void race_tick(int n){
     if((dx<0?-dx:dx)+(dy<0?-dy:dy) < (kart_on ? 0x30000 : 0x18000)){ sfx(7); race_next++;
         for(int i=0;i<NPO;i++) if(po[i].kind==O_BEACON){ if(race_next<race_n){ po[i].x=race_x[race_next]; po[i].y=race_y[race_next]; } else po[i].alive=0; }
         if(race_next>=race_n){ race_on=0; int sec=race_t/60; char b[40];
-            if(race_t<=race_par){ int g=kart_on ? 40+dlv()*8 : 25+dlv()*5; gold+=g; fame+=kart_on?10:5; race_best=race_t; if(kart_on) kart_won=1; scpy(b,"UNDER PAR! "); ncat(b,sec); scat(b,"S. +"); ncat(b,g); scat(b,"G"); sfx(6); job_tick(); }
+            if(race_t<=race_par){ int g=kart_on ? 40+dlv()*8 : 25+dlv()*5; gold+=g; fame+=kart_on?10:5; race_best=race_t; if(kart_on) kart_won=1; scpy(b,"UNDER PAR! "); ncat(b,sec); scat(b,"S. +"); ncat(b,g); scat(b,"G"); sfx(6); job_event_credit(kart_on?8:4); }
             else { scpy(b,"DONE IN "); ncat(b,sec); scat(b,"S. PAR WAS "); ncat(b,race_par/60); scat(b,"S. AGAIN?"); }
             kart_on=0; show_msg(b); }
         else { char b[40]; scpy(b,kart_on?"GATE ":"FLAG "); ncat(b,race_next); scat(b,"/"); ncat(b,race_n); scat(b,"  "); ncat(b,race_t/60); scat(b,"S"); show_msg(b); } }

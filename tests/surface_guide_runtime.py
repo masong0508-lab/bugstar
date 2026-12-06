@@ -20,11 +20,12 @@ prefix=r"""
 typedef int32_t s32;typedef uint32_t u32;
 #define TW 128
 #define NPO 160
+#define NORE 12
 enum{O_DOOR,O_SHIP,O_CAGE,O_SLUG,O_PLANT,O_TREE,O_ROCK,O_WEB,O_FLOWER,O_BASE,O_MARKET,O_CANTINA,O_OFFICE,O_RACE,O_HOME,O_LOCAL,O_FOSSIL,O_RUIN,O_BEETLE,O_CRIT,O_SHRINE,O_BEACON};
 typedef struct{int kind,alive;s32 x,y;int hp,var;} PObj; static PObj po[NPO]; static int frames,scanner,ore_calls;static s32 ppx,ppy;static const struct{int tier;}ore_def[]={{1},{2},{3}};
 #define TL_SCANNER 0
 #define LOCAL_VISITED 0x80u
-static int pq_type,pq_done,pq_need,pq_ore,ore_n[12],tool;
+static int pq_type,pq_done,pq_need=1,pq_ore,ore_n[NORE],tool;
 static int ore_need_tool(int o){return o==2?2:1;}
 static int ore_tool_eff(void){return tool;}
 static int holding(int tool){(void)tool;return scanner;}
@@ -67,7 +68,23 @@ int main(void){
     pq_type=10;pq_ore=2;pq_need=2;tool=1;assert(surface_guide_target(7)==-1);tool=2;assert(surface_guide_target(7)==6);
     ore_n[2]=2;assert(surface_guide_target(7)==8);ore_n[2]=1;assert(surface_guide_target(7)==6);
     pq_done=1;assert(surface_guide_target(7)==-1);pq_done=0;
-    puts("Surface guide: eight modes, original targets and scanner bounds, job matching and delivery return PASS");
+    memset(po,0,sizeof po);pq_need=1;
+    po[0]=(PObj){.kind=O_SLUG,.alive=1,.x=1<<16};
+    po[1]=(PObj){.kind=O_BEETLE,.alive=1,.x=2<<16};
+    po[2]=(PObj){.kind=O_FOSSIL,.alive=1,.x=3<<16,.hp=0};
+    po[3]=(PObj){.kind=O_FOSSIL,.alive=1,.x=4<<16,.hp=1};
+    po[4]=(PObj){.kind=O_RACE,.alive=1,.x=5<<16};
+    po[5]=(PObj){.kind=O_PLANT,.alive=1,.x=6<<16};
+    pq_type=1;assert(surface_guide_target(7)==0);
+    pq_type=2;assert(surface_guide_target(7)==1);
+    pq_type=3;assert(surface_guide_target(7)==3);
+    pq_type=4;assert(surface_guide_target(7)==4);
+    pq_type=8;assert(surface_guide_target(7)==4);
+    pq_type=9;assert(surface_guide_target(7)==5);
+    pq_type=10;pq_ore=NORE;assert(surface_guide_target(7)==-1);
+    pq_type=13;assert(surface_guide_target(7)==-1);
+    pq_type=1;pq_need=0;assert(surface_guide_target(7)==-1);
+    puts("Surface guide: eight modes, all twelve contract types, scanner bounds, invalid state and delivery return PASS");
 }
 """
 state=re.search(r"static int scan_i=-1, scan_t=-1;",src).group()

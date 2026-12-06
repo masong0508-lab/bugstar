@@ -3,6 +3,12 @@
 This is the working roadmap after the big 1 Nov 2026 push. It covers all three versions: GBA (the original), GBC (the port) and PC (native, with the side game).
 The older `ROADMAP.md` is the mining roadmap and is still valid for the GBA. Read `pc/DEPTH_PLAN.md` for the side game and `pc/NATIVE_PLAN.md` for the window.
 
+## Fresh race bounties and leaner job navigation — 6 December 2026
+
+- Race bounties now require an actual matching win recorded after acceptance, not an old world-level best-time or win flag. A retired or unfinished kart cannot count as a win, and the foot race and kart contract do not substitute for each other. Existing race records are kept. The clerk describes the correct mode for both contracts.
+- The active-job guide first filters unrelated object kinds and only computes wrapped distances for eligible kinds. Existing closest-target rules and expensive ore/tool matching are retained. Invalid or already-completed contracts do not run the search. No new save fields or persistent state.
+- Regression cases exercise stale race records, mismatched wins, repeated payout, all twelve job navigation modes and invalid input. Full platform CI and physical FPS measurements are still required.
+
 ## Bounty office content and active-job navigation — 6 December 2026
 
 - Two new local contracts, rescue missions and relic recovery, are offered only if living cage or shrine objects exist. Requirements are capped to the available objects. Completion comes from the original cage-opening or shrine interaction, with additional one-time pay and no changes to the global rescue/relic systems.
