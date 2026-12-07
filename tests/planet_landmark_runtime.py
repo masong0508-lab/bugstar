@@ -95,3 +95,47 @@ with tempfile.TemporaryDirectory() as td:
     c.write_text(prefix+"\n".join(extract(m) for m in ("static s32 wrapd(","static int surface_goal_kind(","static int surface_goal_safe(","static int surface_goal_repair(","static int street_ix("))+checks)
     subprocess.run(["cc","-std=c11","-O2","-fsanitize=undefined","-fno-sanitize-recover=all",str(c),"-o",str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
+
+# Production helper parity, independent of the landmark fixture.
+projection_prefix=r"""
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+typedef int32_t s32;
+#define NSTEP 48
+static s32 stp_z[NSTEP];
+"""
+projection_checks=r"""
+static int original_bin(s32 z){
+    int lo=0,hi=NSTEP-1;
+    while(lo<hi){int mid=(lo+hi)>>1;if(stp_z[mid]<z)lo=mid+1;else hi=mid;}
+    int bin=(lo>>3)-1;return bin>7?7:bin;
+}
+int main(void){
+    unsigned depths=0,curves=0;
+    for(int fp=0;fp<=1;fp++)for(int start=192;start<=1152;start+=32){
+        s32 z=start;
+        for(int i=0;i<NSTEP;i++){stp_z[i]=z;z+=(fp?24:40)+(i*i>>2);}
+        for(s32 x=-1;x<=z+256;x++){assert(surface_depth_bin(x)==original_bin(x));depths++;}
+    }
+    for(int ck=1;ck<=64;ck++)for(int shift=3;shift<=7;shift+=4)for(s32 z=0;z<=24000;z+=7){
+        assert(curv_eval(z,ck,shift)==((((z*z)>>14)*ck)>>shift));
+        for(s32 cb=128;cb<=2048;cb+=640){
+            s32 expected=ck>4?((((cb*cb)>>14)*ck)>>shift):0;
+            s32 cached=ck>4?curv_eval(cb,ck,shift):0;
+            assert(curv_eval(z,ck,shift)-cached==((((z*z)>>14)*ck)>>shift)-expected);
+        }
+        curves++;
+    }
+    assert(depths==706180u);
+    printf("Surface depth-bin parity: %u; fixed-point curvature parity: %u PASS\n",depths,curves);
+}
+"""
+assert "int bin=surface_depth_bin(zc);" in src
+assert "curv_eval(zc,sprite_ck,sprite_csh)-sprite_sub" in src
+assert "curv_eval(z,ck,csh)-csub" in src
+with tempfile.TemporaryDirectory() as td:
+    c=Path(td)/"projection.c";exe=Path(td)/"projection"
+    c.write_text(projection_prefix+extract("static inline s32 curv_eval(")+extract("static int surface_depth_bin(")+projection_checks)
+    subprocess.run(["cc","-std=c11","-O2","-Wall","-Wextra","-Werror","-fsanitize=address,undefined","-fno-sanitize-recover=all","-fno-pie","-no-pie",str(c),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)

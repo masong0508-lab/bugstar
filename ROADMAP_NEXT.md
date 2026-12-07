@@ -3,6 +3,12 @@
 This is the working roadmap after the big 1 Nov 2026 push. It covers all three versions: GBA (the original), GBC (the port) and PC (native, with the side game).
 The older `ROADMAP.md` is the mining roadmap and is still valid for the GBA. Read `pc/DEPTH_PLAN.md` for the side game and `pc/NATIVE_PLAN.md` for the window.
 
+## Surface projection work reduction — 6 December 2026
+
+- Capture camera curvature strength, shift and offset once for each terrain/sprite pass; reuse through all 48 terrain march steps and projected sprites. Preserve fixed-point arithmetic and camera rules. Separate shadow and kart paths retain their wrappers.
+- Search six depth buckets instead of all 48 steps. At most three boundary comparisons instead of five or six, with identical tie and clamp behavior.
+- Local proposed-helper sanitizer comparison passed 706,180 depth-bin cases and curvature checks. Production-source tests added to the existing landmark suite. No new permanent arrays or save fields. No measured device FPS claim; full CI required.
+
 ## Fresh race bounties and leaner job navigation — 6 December 2026
 
 - Race bounties now require an actual matching win recorded after acceptance, not an old world-level best-time or win flag. A retired or unfinished kart cannot count as a win, and the foot race and kart contract do not substitute for each other. Existing race records are kept. The clerk describes the correct mode for both contracts.

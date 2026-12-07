@@ -69,8 +69,9 @@ static u16 gbase[16], skybase[8];                          // the ground and sky
 static int curv_k(void){ static const u8 ks[6]={12,7,4,3,2,1}; int k=ks[wd.psz%6]; if(WL(MW_TINY)){ int t=8<<(WL(MW_TINY)/7); if(t>k) k=t; }
     return k; }
 static int curv_sh(void){ return kr_mode==1 ? 7 : 3; }   // racing: the world bends away a quarter as fast, so the road ahead stays in view
-static s32 curv(s32 z){ return (((z*z)>>14)*curv_k())>>curv_sh(); }                          // how far the ground has dropped out of sight at distance z (8.8 cells); 4 is the old z*z/32768
-static s32 tiny_sub(void){ return curv_k()>4 ? curv(cam_back()>>8) : 0; }
+static inline s32 curv_eval(s32 z,int ck,int shift){ return (((z*z)>>14)*ck)>>shift; }
+static s32 curv(s32 z){ return curv_eval(z,curv_k(),curv_sh()); }                          // how far the ground has dropped out of sight at distance z (8.8 cells); 4 is the old z*z/32768
+static s32 tiny_sub(void){ int ck=curv_k(); return ck>4 ? curv_eval(cam_back()>>8,ck,curv_sh()) : 0; }
 static void pknock(s32 dx, s32 dy, int k){                    // push the bug away along (dx,dy) (map direction, bug minus enemy), in walk-input terms
     s32 side=((dx>>8)*hcs - (dy>>8)*hsn), fwd=((dx>>8)*hsn + (dy>>8)*hcs);
     pw_h = side>0 ? k : side<0 ? -k : 0; pw_v = fwd>0 ? -k*3/5 : fwd<0 ? k*3/5 : 0; }
@@ -439,6 +440,13 @@ static const u16 tile_of[]={T_DOOR,T_SHIP,T_CAGE,T_SLUG,T_PLANT,T_TREE,T_ROCK,T_
 static const u8 shape_of[]={0,0,1,1,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0, 1,0,0,1}, size_of[]={1,1,0,0,0,1,1,1,1,1, 1,1,1,1,1,1,1,1,1,1,1,1,1, 0,0, 2,1,1,0}, w_of[]={16,16,16,16,8,16,16,16,16,16, 16,16,16,16,16,16,16,16,16,16,16,16,16, 8,8, 32,16,16,16}, h_of[]={16,16,8,8,8,16,16,16,16,16, 16,16,16,16,16,16,16,16,16,16,16,16,16, 8,8, 16,16,16,8};
 
 // ---------------------------------------------------------------- the renderer
+/* Only every eighth march step changes the occlusion bin. Search those
+   boundaries directly, with the original lower-bound tie behavior. */
+static int surface_depth_bin(s32 z){
+    int lo=0,hi=(NSTEP-1)>>3;
+    while(lo<hi){ int mid=(lo+hi)>>1; if(stp_z[(mid<<3)+7]<z) lo=mid+1; else hi=mid; }
+    return lo-1>7?7:lo-1;
+}
 static void planet_tables(void){
     s32 z = cam_fp ? (3<<8)/4 : (9<<8)/2;                   // start 0.75 cells out in first person, 4.5 behind the bug otherwise
     if(kr_mode && !cam_fp){ s32 m=(kcam_base()>>8)-(3<<7); if(m<(1<<8)) m=1<<8; if(m<z) z=m; }   // a close kart camera starts the march nearer
@@ -494,8 +502,8 @@ __attribute__((section(".iwram"), long_call, noinline)) static void bld_col(vola
 IWRAM static void render_planet(volatile u16 *pg){
 
     s32 cb=cam_back(); s32 cam_x = ppx - ((hsn*cb)>>8), cam_y = ppy - ((hcs*cb)>>8);
-    int ck = curv_k(); s32 csub = tiny_sub();                                       // small planets: the horizon falls away faster (measured from the bug)
-    for(int i=0;i<NSTEP;i++){ s32 z=stp_z[i]; s32 curve = ((((z*z)>>14)*ck)>>curv_sh()) - csub;     // the world drops away
+    int ck=curv_k(), csh=curv_sh(); s32 csub=ck>4?curv_eval(cb>>8,ck,csh):0;                                       // small planets: the horizon falls away faster (measured from the bug)
+    for(int i=0;i<NSTEP;i++){ s32 z=stp_z[i]; s32 curve=curv_eval(z,ck,csh)-csub;     // the world drops away
         stp_base[i] = ((cam_h + curve) * stp_f[i])>>8; }                             // (8.8 cells) * (8.8 px/cell) >> 8 = 8.8 px
     u32 sparkle=frames; int cL = city_r ? hmap[city_cy*TW+city_cx] : 0;                          // the city's ground level (a building's height above the street = its texel height - this)
     const int cty = city_r && city_on;
@@ -966,12 +974,15 @@ sprites:;
     u32 t_s0=TMR();
 #endif
     // ---- sprites: project everything onto the terrain
-    s32 cam_y = ppy - ((hcs*cam_back())>>8), cam_x = ppx - ((hsn*cam_back())>>8);
+    s32 sprite_cb=cam_back();
+    int sprite_ck=curv_k(), sprite_csh=curv_sh();
+    s32 sprite_sub=sprite_ck>4?curv_eval(sprite_cb>>8,sprite_ck,sprite_csh):0;
+    s32 cam_y=ppy-((hcs*sprite_cb)>>8), cam_x=ppx-((hsn*sprite_cb)>>8);
     { static const u16 ainv[28]={2048,1365,1024,819,682,585,512,455,409,372,341,315,292,273,256,240,227,215,204,195,186,178,170,163,157,151,146,141}; for(int m=0;m<28;m++){ int inv=ainv[m]; set_affine(m, inv, 0, 0, inv); } }      // scales 0.125x .. 1.8x (16384/s: a table, 28 divisions a frame are 3000 cycles)
     oam_hide_all();
     int slot=0;
     s32 bug_sy;
-    { s32 dz=cam_back(); s32 f=(FOCP<<16)/(dz>>8); s32 gh=ground_h(ppx,ppy)+kbr_cur; s32 curve=curv(dz>>8) - tiny_sub();
+    { s32 dz=sprite_cb; s32 f=(FOCP<<16)/(dz>>8); s32 gh=ground_h(ppx,ppy)+kbr_cur; s32 curve=curv_eval(dz>>8,sprite_ck,sprite_csh)-sprite_sub;
       bug_sy = PHZ + (((cam_h + curve - gh) * f)>>16); if(kloop_on) bug_sy -= PHZ-kloop_phz0; }   // (round a loop the horizon swings but the kart stays put on the screen)
     if(kr_mode && (!cam_fp || kloop_on)){ slot=kart_draw_me(slot,bug_sy); if(!kart_glow() && !kloop_on && slot<120){ shadow_oam[slot].a0=((bug_sy-6)&255)|(1<<14); shadow_oam[slot].a1=((120-8)&511); shadow_oam[slot].a2=T_SHADOW; slot++; } }   // in a kart
     else if(kr_mode){}
@@ -1032,14 +1043,14 @@ sprites:;
         s32 zc=dz>>8;                                                                  // 8.8 cells
         s32 f=krec(zc);                                                                // 8.8 px per cell (table, not a division)
         int sx = 120 + (s32)(((((long long)dx*f)>>24)*fovq)>>8);                       // (16.16 cells * 8.8) >> 24 = px, spread to match the land's field of view
-        s32 gh=ground_h(o->x,o->y); s32 curve=curv(zc) - tiny_sub();
+        s32 gh=ground_h(o->x,o->y); s32 curve=curv_eval(zc,sprite_ck,sprite_csh)-sprite_sub;
         int sy = PHZ + (((cam_h + curve - gh) * f)>>16);                                // (8.8 cells * 8.8) >> 16 = px
 #ifdef TEST_SHIPHIDE
         if(o->kind==O_SHIP){ char db[40]; scpy(db,"SHIP "); ncat(db,sx); scat(db," "); ncat(db,sy); scat(db," Z"); ncat(db,zc>>8); text(pg,4,70,db,C_GOLD,1); }
 #endif
         if(sx<-40||sx>280||sy<10||sy>190) continue;
         int c=sx>>1; if(c<0) c=0; if(c>119) c=119;
-        int si; { int lo=0, hi=NSTEP-1; while(lo<hi){ int mid=(lo+hi)>>1; if(stp_z[mid]<zc) lo=mid+1; else hi=mid; } si=lo; } int bin=(si>>3)-1; if(bin>7) bin=7;
+        int bin=surface_depth_bin(zc);
         if(o->kind==O_SHIP){                                                           // your ship: the real 3D model, parked
             BG_PAL[236]=ship.paint; BG_PAL[237]=ship.trim;
             int sc=f/50; if(sc<2) sc=2;                                                   // 100 model units = 2 cells
