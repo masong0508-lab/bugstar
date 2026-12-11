@@ -676,11 +676,16 @@ static void knock_tick(void){           // things that were hit slide, slam into
         s32 sp=iabs(o->kvx)+iabs(o->kvy);
         if(sp>0x2000 && is_mon(o->kind) && !invuln && iabs(o->x-px_)<r+PRAD+0x2000 && iabs(o->y-py_)<r+PRAD+0x2000){
             s64 before=hearts; hurt(mon_dmg(o)*3/2); if(hearts<before){ hurt_flash=8; hitstop=5; kick_t=8; pknock_t=14; combo=0; pvx+=o->kvx; pvy+=o->kvy; say("RAMMED!"); } o->kvx/=4; o->kvy/=4; }
-        if(sp>0x1200) for(int j=0;j<ndo;j++){ DObj *b=&dob[j]; if(j==i||!b->alive||!is_mon(b->kind)) continue;
-            s32 rr=(r?r:0x2000)+body_r(b); if(iabs(b->x-o->x)>=rr||iabs(b->y-o->y)>=rr) continue;
+        if(sp>0x1200){
+          const s32 ar=r?r:0x2000,bound=ar+BODY_R_LIMIT;
+          for(int j=0;j<ndo;j++){ DObj *b=&dob[j]; if(j==i||!b->alive||!is_mon(b->kind)) continue;
+            s32 dx=b->x-o->x,dy=b->y-o->y;
+            if(dx>=bound||dx<=-bound||dy>=bound||dy<=-bound) continue;
+            s32 rr=ar+body_r(b); if(dx>=rr||dx<=-rr||dy>=rr||dy<=-rr) continue;
             int dm=3+clampi(sdiv(level,2)); b->kvx+=o->kvx/2; b->kvy+=o->kvy/2; b->stag=4; o->kvx/=3; o->kvy/=3; thump(1);
             hit_mon(b,dm,0); if(o->kind==K_BARREL){ barrel_break(o); } else if(is_mon(o->kind)) hit_mon(o,dm/2+1,0);
             break; }
+        }
         if(!o->alive) continue;
         o->kvx=o->kvx*3/4; o->kvy=o->kvy*3/4; if(iabs(o->kvx)<0x80) o->kvx=0; if(iabs(o->kvy)<0x80) o->kvy=0;
     }
