@@ -12,10 +12,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Python for the asset maker
+      - name: Install host compiler and Python for tests and assets
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends python3 python3-numpy
+          apt-get install -y --no-install-recommends gcc libc6-dev python3 python3-numpy
+
+      - name: Check consumables, bag selection and dungeon movement
+        run: python3 tests/bag_movement_runtime.py
 
       - name: Check 3D cockpit near-plane projection and ship/station wireframes
         run: python3 tests/space_projection_audit.py

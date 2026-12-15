@@ -37,6 +37,12 @@ typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; 
 #ifdef TEST_KVAR
 volatile u32 ktv[4];
 #endif
+// Only zero-initialized hot data belongs in the internal BSS (see gba.ld).
+#ifdef PC_HW_H
+#define IWRAM_DATA
+#else
+#define IWRAM_DATA __attribute__((section(".bss.fast")))
+#endif
 #define IWRAM __attribute__((section(".iwram"), long_call, target("arm"), noinline))
 // Code overlays: the IWRAM is full, but the dungeon's renderer (.ovd) and the kart races' painting code (.ovk) are never needed at the same time, so they share
 // one stretch of IWRAM (gba.ld: OVERLAY). ov_d() / ov_k() copy the one that is wanted in (from the ROM, by DMA), and only if it is not already there.
@@ -79,7 +85,7 @@ static inline void ov_d(void){}
 static inline void ov_k(void){}
 #endif
 
-static u32 keys, keys_old;
+IWRAM_DATA static u32 keys, keys_old;
 static u32 rng_s = 0x1234567;
 #ifdef TEST_HASH
 static char th_str[28];
@@ -97,7 +103,7 @@ static int in_menu;
 static void shd_copy(void){ u32 o = (REG_DISPCNT&0x10) ? 0x0600A000u : 0x06000000u;
     *(volatile u32*)0x040000D4=o^0xA000u; *(volatile u32*)0x040000D8=o; *(volatile u32*)0x040000DC=9600|(1<<26)|(1u<<31); }
 // THE TOP BAR never gets drawn on the page the beam is reading: it is drawn on the hidden page, then its rows are copied across in the blank (hud_pend = 1 + the page it was drawn on)
-static u8 hud_pend, hud_stale;
+IWRAM_DATA static u8 hud_pend, hud_stale;
 static void hud_copy(void){ u32 s = hud_pend==1 ? 0x06000000u : 0x0600A000u; hud_pend=0;     // (in the blank: the 18 rows of the bar, from the page it was drawn on to the other)
     *(volatile u32*)0x040000D4=s; *(volatile u32*)0x040000D8=s^0xA000u; *(volatile u32*)0x040000DC=1080|(1<<26)|(1u<<31); }
 static void vsync(void){ while(REG_VCOUNT>=160); while(REG_VCOUNT<160); if(in_menu&SH_ON) shd_copy(); else if(hud_pend) hud_copy(); }
@@ -259,7 +265,7 @@ static void oam_hide_all(void){ for(int i=0;i<128;i++){ shadow_oam[i].a0 = 0x020
 static void oam_flush(void){ volatile u16 *o=OAM; for(int i=0;i<128;i++){ o[i*4]=shadow_oam[i].a0; o[i*4+1]=shadow_oam[i].a1; o[i*4+2]=shadow_oam[i].a2; } }
 static void set_affine(int m, int pa, int pb, int pc, int pd){ volatile u16 *o=OAM; o[m*16+3]=pa; o[m*16+7]=pb; o[m*16+11]=pc; o[m*16+15]=pd; }
 
-static volatile int hdma_on=0;
+IWRAM_DATA static volatile int hdma_on=0;
 // the galaxy and your ship's hold (used by the planet and the ship menu too)
 #define NSYS 32
 typedef struct { u8 x,y,kind,eco; } Sys;            // kind 0..5 = story zone, 6 = uncharted world
@@ -426,7 +432,6 @@ static void bolt_hive_hint(char *out, int cap);
 static int launch_flag=0, zone_card=0, arrow_ship=0, base_card=0;
 static void story_boss_beaten(void); static int hive_here(void); static int hive_boss_floor(void); static void hive_kill(void);
 
-#define IWRAM_DATA
 #define TMR() (*(volatile u16*)0x04000100 | ((u32)*(volatile u16*)0x04000104<<16))
 static u16 dim15(u16 c, int k){ int r=(c&31)*k/16, g=((c>>5)&31)*k/16, b=((c>>10)&31)*k/16; return r|(g<<5)|(b<<10); }
 // ---- GAME TIME. Each scene that steps its world "once a picture" now steps it on a fixed clock instead, so the game runs at the same speed on every port
@@ -591,7 +596,14 @@ static s32 body_r(DObj *o){ s32 r; switch(o->kind){ case K_SPIDER: r=0x3000; bre
 static int body_m(DObj *o){ int m; switch(o->kind){ case K_SPIDER: m=3; break; case K_BEETLE: m=8; break; case K_BOSS: m=40; break; case K_BAT: m=1; break;
     case K_SLIME: m=o->sub?2:4; break; case K_SCORP: m=3; break; case K_GHOST: m=1; break; case K_TOAD: m=5; break; case K_ANT: m=3; break; case K_CENTI: m=2; break; case K_GOLEM: m=20; break; case K_DRONE: m=1; break; case K_MOTH: m=1; break; case K_SHROOM: m=6; break; case K_CRAB: m=12; break; case K_WISP: m=1; break;
     case K_WASP: m=2; break; case K_BARREL: m=o->sub?9:5; break; default: m = nm_of(o->kind) ? nm_of(o->kind)->mass : 999; } return o->champ ? m*2 : m; }
-static int box_solid(s32 x, s32 y, s32 r){ return solid(x-r,y-r)||solid(x+r,y-r)||solid(x-r,y+r)||solid(x+r,y+r); }
+static int box_solid(s32 x, s32 y, s32 r){
+    // Four corners, but each distinct map cell needs only one read.
+    s32 left=x-r, right=x+r, top=y-r, bottom=y+r;
+    int wide=(left>>16)!=(right>>16);
+    if(solid(left,top) || (wide && solid(right,top))) return 1;
+    if((top>>16)==(bottom>>16)) return 0;
+    return solid(left,bottom) || (wide && solid(right,bottom));
+}
 static s32 iabs(s32 v){ return v<0?-v:v; }
 // push two round bodies apart; the heavier one moves less. a wall stops a body, and then the other one gets the whole push
 static int separate(s32 *ax, s32 *ay, s32 ar, int am, s32 awr, s32 *bx, s32 *by, s32 br, int bm, s32 bwr, s32 *nx, s32 *ny){
@@ -600,7 +612,7 @@ static int separate(s32 *ax, s32 *ay, s32 ar, int am, s32 awr, s32 *bx, s32 *by,
     s32 l=isqrt((u32)((dx>>6)*(dx>>6)+(dy>>6)*(dy>>6)))<<6;
     if(l>=rr) return 0;
     if(l<0x100){ dx=0x100; dy=(frames&1)?0x80:-0x80; l=0x100; }
-    s32 ux=(s32)(((long long)dx<<16)/l), uy=(s32)(((long long)dy<<16)/l);
+    s32 ux=(s32)((dx*65536LL)/l), uy=(s32)((dy*65536LL)/l);
     s32 ov=rr-l; s32 pa=(s32)((long long)ov*bm/(am+bm)), pb=ov-pa;
     s32 ax2=*ax+(s32)(((long long)ux*pa)>>16), ay2=*ay+(s32)(((long long)uy*pa)>>16);
     int amov = !box_solid(ax2,ay2,awr);
@@ -630,9 +642,18 @@ static void player_move(s32 tvx, s32 tvy){
     else if(tvx||tvy){ pvx+=(tvx-pvx)>>2; pvy+=(tvy-pvy)>>2; }      // speeding up takes a moment...
     else { pvx-=pvx>>1; pvy-=pvy>>1; }                              // ...and stopping is quick, with a little weight
     if(iabs(pvx)<0x60) pvx=0; if(iabs(pvy)<0x60) pvy=0;
+    if(!pvx && !pvy){ moved_real=0; return; }
     s32 r = PBOX(px_,py_,PRAD) ? 0x1000 : PRAD, ox=px_, oy=py_;
-    s32 nx=px_+pvx; if(!PBOX(nx,py_,r)) px_=nx; else { s32 v=iabs(pvx); if(v>0x500) thump(v>0x1000); pvx=0; }
-    s32 ny=py_+pvy; if(!PBOX(px_,ny,r)) py_=ny; else { s32 v=iabs(pvy); if(v>0x500) thump(v>0x1000); pvy=0; }
+    if(pvx){
+        s32 nx=px_+pvx;
+        if(!PBOX(nx,py_,r)) px_=nx;
+        else { s32 v=iabs(pvx); if(v>0x500) thump(v>0x1000); pvx=0; }
+    }
+    if(pvy){
+        s32 ny=py_+pvy;
+        if(!PBOX(px_,ny,r)) py_=ny;
+        else { s32 v=iabs(pvy); if(v>0x500) thump(v>0x1000); pvy=0; }
+    }
     moved_real = iabs(px_-ox)+iabs(py_-oy) > 0x200;
 }
 static void bodies_tick(void){          // you against everything solid, every 60th
@@ -1322,7 +1343,8 @@ static void twinkle(volatile u16 *pg, int t){        // a few stars blink in the
     }
 }
 // returns 1 to continue or load the game in cur_slot, 0 to start a new one there
-static int title_screen(void){
+// Keep title/creator and startup temporaries off the stack during gameplay.
+__attribute__((noinline)) static int title_screen(void){
     volatile u16 *pg=VRAM;
     enum { TI_CONT, TI_NEW, TI_LOAD, TI_HELP, TI_OPT, TI_EXTRA };
     static const char *const tn[7]={"CONTINUE","NEW GAME","LOAD GAME","HOW TO PLAY","OPTIONS","EXTRAS"};
@@ -1395,7 +1417,7 @@ static void landing_screen(int welcome){                   // while a world is b
     REG_DISPCNT = 4 | (1<<10);
     for(int i=16;i>=0;i-=4){ REG_BLDY=i; vsync(); } REG_BLDCNT=0; scr_black=0;
 }
-static void start_game(int cont){       // fades out, sets the world up from cur_slot (or fresh) and fades in on the planet
+__attribute__((noinline)) static void start_game(int cont){       // fades out, sets the world up from cur_slot (or fresh) and fades in on the planet
     rng_s ^= vbl_count*2654435761u;
     fade(1);
     gen_cluster();

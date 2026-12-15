@@ -879,6 +879,14 @@ static void lv_wide(char *lv){                             // a level of a milli
 }
 
 // ---------------------------------------------------------------- the status bar
+// The quick slot has 25 characters before the rescued-bug counter.
+// A rare item's full name can already fill 32 bytes without the number.
+static void hud_bag_label(char *b, int slot, const char *name){
+    b[0]=0;
+    txt_number(b,26,slot+1);
+    txt_append(b,26," ");
+    txt_append(b,26,name);
+}
 static void draw_hud(volatile u16 *pg, const char *l1){
     rect(pg,0,0,240,17,0); rect(pg,0,17,240,1,6); if(FILM) return;                   // (filming, or the debug menu's HIDE THE HUD: a plain black bar)
     char b[32]; b[0]=0;
@@ -887,7 +895,7 @@ static void draw_hud(volatile u16 *pg, const char *l1){
     hud_bars_sync(); hud_bars_draw(pg);                                                   // the bars as they stand this very frame (hud_live moves them on)
     { char lv[16]; scpy(lv, level<1000 ? "LV" : "L"); ncatx(lv,level,1); lv_wide(lv); text(pg,textlen(lv)>=5?84:86,3,lv,C_GOLD,1); }     // (5 letters: two pixels left, so they clear the name)
     text(pg,106,3,l1,C_WHITE,1);
-    if(bag_n){ char nm[40]; gear_name(&bag[bag_sel],nm); b[0]='0'+(bag_sel+1)%10; b[1]=' '; b[2]=0; scat(b,nm); b[25]=0; text(pg,106,10,b,rar_color(&bag[bag_sel]),1); }
+    if(bag_n){ char nm[40]; gear_name(&bag[bag_sel],nm); hud_bag_label(b,bag_sel,nm); text(pg,106,10,b,rar_color(&bag[bag_sel]),1); }
     else text(pg,106,10,"BAG EMPTY",C_GREY,1);
     if(endless && scene==1){ text(pg,206,3,"+",C_GOLD,1); b[0]=0; ncatx(b,loot,0); text(pg,212,3,b,C_GOLD,1); }
     else { text(pg,206,3,"G",C_GOLD,1); b[0]=0; ncatx(b,gold,0); text(pg,212,3,b,C_WHITE,1); }
@@ -988,7 +996,13 @@ static int add_or_credit(Gear g, int when_full){
     gold+=when_full; hud_now(); return 0;
 }
 static int add_item(int it, int sub){ Gear g={it,sub,0,0,0,0}; return add_gear(g); }
-static void drop_at(int i){ for(int k=i;k<bag_n-1;k++) bag[k]=bag[k+1]; bag_n--; if(bag_sel>=bag_n) bag_sel=bag_n?bag_n-1:0; }
+static void drop_at(int i){
+    for(int k=i;k<bag_n-1;k++) bag[k]=bag[k+1];
+    bag_n--;
+    // Selling, equipping or handing in an earlier item shifts the quick slot too.
+    if(i<bag_sel) bag_sel--;
+    else if(bag_sel>=bag_n) bag_sel=bag_n?bag_n-1:0;
+}
 static void drop_sel(void){ drop_at(bag_sel); }
 static void eat(int amount){ food+=amount; if(food>100) food=100; }
 static int feed_pet(int f);
@@ -1004,8 +1018,19 @@ static void use_index(int i){
     if(i<0 || i>=bag_n){ say("YOUR BAG IS EMPTY"); return; }
     Gear g=bag[i]; int it=g.it, sub=g.sub; char b[48];
     switch(it){
-    case IT_CRUMB: eat(40); say("CRUNCH. FOOD +40"); break;
-    case IT_POTION: if(sub==0){ hearts=sadd(hearts,sadd(sdiv(maxh,2),10)); if(hearts>maxh) hearts=maxh; say("GLUG. HEALTH BACK"); } else { mp=maxmp; say("GLUG. MANA FULL"); } break;
+    case IT_CRUMB:
+        if(food>=100){ say("BELLY FULL"); return; }
+        eat(40); say("CRUNCH. FOOD +40"); break;
+    case IT_POTION:
+        if(sub==0){
+            if(hearts>=maxh){ say("HEALTH FULL"); return; }
+            hearts=sadd(hearts,sadd(sdiv(maxh,2),10)); if(hearts>maxh) hearts=maxh;
+            say("GLUG. HEALTH BACK");
+        } else {
+            if(mp>=maxmp){ say("MANA FULL"); return; }
+            mp=maxmp; say("GLUG. MANA FULL");
+        }
+        break;
     case IT_BERRY: { int e=berry_map[sub]; berry_known[sub]=1; scpy(b,berry_col[sub]); scat(b," BERRY: ");
         switch(e){
             case BE_FOOD: eat(60); scat(b,"FOOD!"); break;
@@ -1032,7 +1057,10 @@ static void use_index(int i){
     case IT_WARP:
         if(scene==0){ say("KEEP IT FOR A DUNGEON"); return; }
         escape_flag=1; portal_depth=depth_no; say("A PORTAL OPENS!"); break;
-    case IT_GEM: { int t=sub&3; scpy(b,gem_name[t]); scat(b,": "); scat(b,gem_use[t]);
+    case IT_GEM: { int t=sub&3;
+        if(t==0 && hearts>=maxh){ say("HEALTH FULL"); return; }
+        if(t==2 && food>=100){ say("BELLY FULL"); return; }
+        scpy(b,gem_name[t]); scat(b,": "); scat(b,gem_use[t]);
         if(t==0) hearts=maxh; else if(t==1) gain_xp(20+depth_no*3); else if(t==2) food=100; else { st_str=sadd(st_str,2); recalc(); }
         say(b); break; }
     case IT_BOOK: if(sub<SP_CORE){ say("THAT SPELL COMES WITH YOUR MAGIC"); return; } if(spell_known[sub]){ say("YOU KNOW THAT SPELL"); return; } spell_known[sub]=1; spell_sel=sub; scpy(b,"LEARNED "); scat(b,spell_def[sub].name); say(b); break;

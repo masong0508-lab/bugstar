@@ -48,7 +48,7 @@ static void ly_between(u32 *ly, const u32 *dx, const u32 *dy){               // 
     for(int i=0;i<LYW;i++) ly[i] = i<UAX ? A[i] : 0; big_add(ly,t,LYW); big_mul(ly,LYW,ULY);
 }
 static int big_dec(char *s, u32 *b){                                          // the decimal digits of an 8-word number (it is used up; s needs 96 chars); returns how many
-    char tmp[144]; int n=0;
+    EW static char tmp[144]; int n=0;
     if(big_zero(b,LYW)){ s[0]='0'; s[1]=0; return 1; }
     while(!big_zero(b,LYW) && n<138){ u32 r=big_div(b,LYW,1000000000u); for(int k=0;k<9;k++){ tmp[n++]=(char)('0'+r%10); r/=10; } }
     while(n>1 && tmp[n-1]=='0') n--;
@@ -78,7 +78,7 @@ static const char *illion(int g){                               // the name of a
     for(int k=ng-1;k>=0;k--){ char p[40]; cw_prefix(gs[k],p); int L=textlen(p); if(L && (p[L-1]=='I'||p[L-1]=='A')) p[L-1]=0; scat(b,p); scat(b, k ? "ILLI" : "ILLION"); }
     return b; }
 static int ly_text(char *out, u32 *ly){                                       // "1.1 QUINDECILLION LY"; returns how many digits the distance has (map_units can change how it is said)
-    char d[144]; int n=big_dec(d,ly); out[0]=0;
+    EW static char d[144]; int n=big_dec(d,ly); out[0]=0;
     if(!(n==1 && d[0]=='0') && (map_units>=2 || (map_units==1 && n>6))){ dist_units(out,d,n); return n; }
     if(n<=6) scpy(out,d);                                                     // up to 999999: just the number
     else { int g=(n-1)/3; int lead=n-3*g; char t[8]; int k=0; for(;k<lead && k<3;k++) t[k]=d[k]; if(lead<3){ t[k++]='.'; t[k++]=d[lead]; } t[k]=0;
@@ -1224,11 +1224,19 @@ EW static s16 vsa[40], vsr[40], vsv[40];                              // the str
 static void voyage(const char *from, const char *to, const u32 *t10, u32 hours, int kind){
     shd_off();   // kind: 0 a star in this cluster, 1 the next cluster, 2 a warp, 3 into the beast's lair, 4 out of it, 5 to another universe
     coil_fx_end(); hours=coil_hours(hours,t10);
-    char tot[40], ds[144]; ly_fmt(tot,t10); int n; { u32 t[LYW]; for(int i=0;i<LYW;i++) t[i]=t10[i]; big_div(t,LYW,10); n=big_dec(ds,t); }
+    // The transition is synchronous. Keep long decimal buffers off the
+    // nested chart stack and convert the fixed universe distance just once.
+    EW static char tot[40], ds[144], ud[144], universe_total[40];
+    int m=0;
+    if(kind==5 && !FILM){
+        u32 delta[UW]; uni_sub(delta,vy_uto,vy_ufrom);
+        m=uni_dec(ud,delta); digits_named(universe_total,ud,m);
+    }
+    ly_fmt(tot,t10); int n; { u32 t[LYW]; for(int i=0;i<LYW;i++) t[i]=t10[i]; big_div(t,LYW,10); n=big_dec(ds,t); }
     int big = n>6, T = kind==0 ? 110+(int)((t10[1]||t10[0]>2400?2400:t10[0])/20) : (kind==3||kind==4) ? 120 : 170+n*7; if(T>400) T=400;   // how long it takes, in 60ths: longer trips take longer
     tv_log(t10,hours);
     s16 *sa=vsa, *sr=vsr, *sv=vsv; lseed=amix(gsk(114),(u32)frames); for(int i=0;i<40;i++){ sa[i]=(s16)lr(256); sr[i]=(s16)(lr(120)<<4); sv[i]=(s16)(10+lr(26)); }
-    char cap[44], cap2[48]; int cap_t=0, last_k=1; cap[0]=cap2[0]=0;
+    EW static char cap[44], cap2[56]; int cap_t=0, last_k=1; cap[0]=cap2[0]=0;
     if(kind==1){ scpy(cap,"CROSSING THE DARK"); scpy(cap2,"BETWEEN TWO STAR CLUSTERS"); cap_t=150; }
     else if(kind==3||kind==4){ scpy(cap,kind==3?"INTO THE BEAST'S LAIR":"WARPING OUT"); cap_t=110; }
     else if(kind==5){ scpy(cap,"LEAVING THIS UNIVERSE"); scpy(cap2,"OUT HERE THERE IS NOT EVEN SPACE"); cap_t=150; }
@@ -1252,8 +1260,8 @@ static void voyage(const char *from, const char *to, const u32 *t10, u32 hours, 
         if(p>196){ int R=(p-196)*30/60; for(int y=-R;y<=R;y++){ int w=isqrt((u32)(R*R-y*y)); int yy=VCY+y; if(yy<0||yy>127) continue; int x0=120-w, x1=120+w; if(x0<0) x0=0; if(x1>239) x1=239; for(int x=x0;x<=x1;x++) pix(pg,x,yy,(x-120)*(x-120)+y*y < R*R/3 ? 49 : 50); } }   // the star you are heading for swells up
         if(p>250) for(int i=0;i<120*128;i++) pg[i]=54|(54<<8);
         if(!FILM){ char b[48]; scpy(b,"JUMP: "); scat(b,tot); b[44]=0; text(pg,4,3,b,C_GOLD,1); if(T>150) ui_lhint(pg,236-9*4,3,"B: FASTER",C_DGREY); }
-        if(kind==5 && !FILM){ u32 dv4[UW]; uni_sub(dv4,vy_uto,vy_ufrom); char ud[144]; int m=uni_dec(ud,dv4); int k = p>250 ? m : 1+(m-1)*q/256;   // the universes behind you, in step with the light years:
-            char b[80], g1[24], g2[24]; digits_named(g1,ud,k); digits_named(g2,ud,m); scpy(b,"UNIVERSES PASSED: "); scat(b,g1); scat(b," OF "); scat(b,g2); b[56]=0; text(pg,4,11,b,C_CYAN,1); }                // it rolls up as you arrive
+        if(m){ int k = p>250 ? m : 1+(m-1)*q/256;   // the universes behind you, in step with the light years:
+            EW static char b[104], g1[40]; digits_named(g1,ud,k); scpy(b,"UNIVERSES PASSED: "); scat(b,g1); scat(b," OF "); scat(b,universe_total); b[56]=0; text(pg,4,11,b,C_CYAN,1); }                // it rolls up as you arrive
         if((kind==2||kind==5) && big){ int k = p>250 ? n : 1+(n-1)*q/256; if(k>last_k){ for(int kk=last_k+1;kk<=k;kk++){ if(kk>=4 && (kk-1)%3==0){ scpy(cap,"1 "); scat(cap,illion((kk-1)/3)); scat(cap," LIGHT YEARS"); cap2[0]=0; cap_t=70; }
                     if(kk==8){ scpy(cap,"AS FAR AS A GALAXY IS WIDE"); cap2[0]=0; cap_t=70; } }
                 if(k>=9){ u32 L=(u32)((ds[0]-'0')*100+(ds[1]-'0')*10+(ds[2]-'0')), G=L*100000u/2621u; char g[48]; scpy(g,""); ncat(g,(int)G); int gl=textlen(g);   // a galaxy is about 26 million light years wide
@@ -1339,14 +1347,18 @@ static int cluster_hop(int dir){                                              //
     u_settle(); gen_cluster(); cur_sys=edge_star(dir); cur_pl=cur_moon=0; fuel-=xo_fuel(30); visits++; sys_name(cur_sys,tn);
     { u32 t10[LYW]={250}; voyage(fn,tn,t10,25*24,1); } space_enter(0); { static const char *const dn[4]={"EAST: ","WEST: ","NORTH: ","SOUTH: "}; arrive_msg(dn[dir]); } return 1; }
 static int warp_by(const u32 *dx, int sx, const u32 *dy, int sy, int exact, const Fav *f){   // a warp of (dx,dy) clusters; exact = land on f
-    u32 ly[LYW]; ly_between(ly,dx,dy); char tx[48]; int cost=warp_cost(ly_text(tx,ly));
+    u32 ly[LYW], t10[LYW]; ly_between(ly,dx,dy);
+    for(int i=0;i<LYW;i++) t10[i]=ly[i];  // ly_text consumes its argument
+    char tx[48]; int dg=ly_text(tx,ly), cost=warp_cost(dg);
     if(cost>fuel){ char m[48]; scpy(m,"NEED "); ncat(m,cost/10); scat(m,"."); ncat(m,cost%10); scat(m," LY OF FUEL. YOU HAVE "); ncat(m,fuel/10); scat(m,"."); ncat(m,fuel%10); space_say(m); return 0; }
     fuel-=xo_fuel(cost); char fn[24], tn[24]; sys_name(cur_sys,fn);
     u32 a[UAX], b[UAX]; ax_get(0,a); ax_get(1,b);
     if(exact){ for(int w=0;w<UAX;w++){ a[w]=f->cx[w]; b[w]=f->cy[w]; } } else { if(sx>0) ax_add(a,a,dx); else ax_sub(a,a,dx); if(sy>0) ax_add(b,b,dy); else ax_sub(b,b,dy); }
     ax_put(0,a); ax_put(1,b); dp_ix=0; u_settle(); gen_cluster();
     if(exact){ cur_sys=f->star; cur_pl=f->body>>3; cur_moon=f->body&7; } else { cur_sys=lr(NSYS); cur_pl=cur_moon=0; }
-    visits++; sys_name(cur_sys,tn); { u32 t10[LYW], l2[LYW]; ly_between(l2,dx,dy); for(int i=0;i<LYW;i++) t10[i]=l2[i]; big_mul(t10,LYW,10); int dg=ly_text(tx,l2); voyage(fn,tn,t10,(u32)(30+dg*25)*24,2); } space_enter(0); return 1; }
+    visits++; sys_name(cur_sys,tn);
+    big_mul(t10,LYW,10); voyage(fn,tn,t10,(u32)(30+dg*25)*24,2);
+    space_enter(0); return 1; }
 static int blind_warp(void){                                                  // somewhere random, as far as the drive reaches
     if(!ant_king){ space_say("BEAT THE ANT KING TO LEAVE THIS CLUSTER"); return 0; }
     int wb=warp_bits()-1-(int)(rnd()&1); if(wb>154) wb=154; if(wb<1) wb=1;
@@ -1380,7 +1392,7 @@ static int universe_go(const u32 *to, const Fav *f){                    // jump 
     for(int i=0;i<UW;i++){ vy_ufrom[i]=uni_w[i]; vy_uto[i]=dest[i]; } fuel-=xo_fuel(UNI_COST); uni_set(dest);
     if(f){ for(int w=0;w<UAX;w++){ clus[w]=f->cx[w]; clus[UAX+w]=f->cy[w]; } }
     dp_ix=0; u_settle(); gen_cluster(); if(f){ cur_sys=f->star; cur_pl=f->body>>3; cur_moon=f->body&7; } else { cur_pl=cur_moon=0; } visits++;
-    { u32 t[LYW]; char d[144]; for(int i=0;i<LYW;i++) t[i]=t10[i]; big_div(t,LYW,10); int dg=big_dec(d,t); voyage(fn,tn,t10,(u32)(30+dg*25)*24,5); }
+    { u32 t[LYW]; EW static char d[144]; for(int i=0;i<LYW;i++) t[i]=t10[i]; big_div(t,LYW,10); int dg=big_dec(d,t); voyage(fn,tn,t10,(u32)(30+dg*25)*24,5); }
     space_enter(0); { char b[48], nm[24]; uni_name(b,dest); scat(b,": "); sys_name(cur_sys,nm); nm[13]=0; scat(b,nm); b[39]=0; space_say(b); } return 1; }
 static void ue_cell(volatile u16 *pg, const char *d, int i, int cur, int t){            // one digit of the typed number: its box, the digit, and the cursor's underline when it blinks on
     int r=i/26, x=i%26; int px=16+x*8, py=56+r*14; char c[2]={d[i],0}; rect(pg,px-1,py-1,8,10,0); text(pg,px,py,c,i==cur?C_GOLD:C_WHITE,1); if(i==cur) rect(pg,px,py+8,5,1,C_GOLD); }
@@ -1404,7 +1416,7 @@ static int universe_menu(volatile u16 *pg){ int sh=shd_begin(); int r=universe_m
 static int universe_menu_(volatile u16 *pg){                             // pick a universe by its number; 1 if you jumped
     u32 to[UW]; for(int i=0;i<UW;i++) to[i]=uni_w[i]; { u32 one[UW]={1}; uni_addp(to,one,0); } int dirty=2, rep=0; wait_release();
     while(1){
-        if(dirty){ char b[64], c[48], dd[144];
+        if(dirty){ EW static char b[64], c[48], dd[144];
             if(dirty==2){ rect(pg,0,0,240,160,0); frame1(pg,4,4,232,152,58); text(pg,68,12,"UNIVERSE JUMP",C_GOLD,2);   // the whole panel, once
                 uni_name(c,uni_w); scpy(b,"YOU ARE IN "); scat(b,c); ctext(pg,120,28,b,C_WHITE);
                 ctext(pg,120,38,"THERE ARE 116 QUATTUORVIGINTILLION UNIVERSES.",C_GREY); ctext(pg,120,46,"EACH ONE IS 1.1 QUINDECILLION LY ACROSS.",C_GREY);
@@ -1415,14 +1427,14 @@ static int universe_menu_(volatile u16 *pg){                             // pick
             rect(pg,8,68,224,34,0);                                                                       // then only the lines that change
             { int n=uni_dec(dd,to);
               if(n<=10){ uni_name(c,to); scpy(b,"< "); scat(b,c); scat(b," >"); text(pg,120-textlen(b)*4,70,b,C_GOLD,2); }
-              else { char sg[112], l1[60]; const char *l2=""; int k=0; for(int i=0;i<n;i++){ sg[k++]=dd[i]; if(i<n-1 && (n-1-i)%3==0) sg[k++]=','; } sg[k]=0;   // long ones: every digit, in threes with commas, on one or two lines
+              else { EW static char sg[112], l1[60]; const char *l2=""; int k=0; for(int i=0;i<n;i++){ sg[k++]=dd[i]; if(i<n-1 && (n-1-i)%3==0) sg[k++]=','; } sg[k]=0;   // long ones: every digit, in threes with commas, on one or two lines
                   scpy(l1,"#");
                   if(k<=50) scat(l1,sg);
                   else { int cut=k/2; while(sg[cut]!=',') cut++; for(int i=0;i<=cut;i++) l1[1+i]=sg[i]; l1[cut+2]=0; l2=sg+cut+1; }   // (break after a comma near the middle)
                   if(l2[0]){ ctext(pg,120,69,l1,C_GOLD); ctext(pg,120,77,l2,C_GOLD); } else ctext(pg,120,73,l1,C_GOLD); } }
             { u32 d[UW], dz=0; uni_sub(d,to,uni_w); for(int i=0;i<UW;i++) dz|=d[i];
               if(!dz) ctext(pg,120,90,"THAT IS WHERE YOU ARE NOW",C_CYAN);
-              else { char ds[144]; int n=uni_dec(ds,d); if(n<=10){ scpy(b,"THAT IS "); kcomma(b,d[0]); scat(b, d[0]==1 ? " UNIVERSE AWAY" : " UNIVERSES AWAY"); }
+              else { EW static char ds[144]; int n=uni_dec(ds,d); if(n<=10){ scpy(b,"THAT IS "); kcomma(b,d[0]); scat(b, d[0]==1 ? " UNIVERSE AWAY" : " UNIVERSES AWAY"); }
                   else { char g[24]; digits_named(g,ds,n); scpy(b,"THAT IS "); scat(b,g); scat(b," UNIVERSES AWAY"); }
                   ctext(pg,120,86,b,C_CYAN);
                   u32 t10[LYW]; uni_ly(t10,uni_w,to); scpy(b,"OR "); ly_fmt(c,t10); scat(b,c); ctext(pg,120,94,b,C_CYAN); } }

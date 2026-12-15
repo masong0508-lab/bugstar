@@ -27,8 +27,8 @@ EW static PObj po[NPO];
 EW static u8 hmap[TW*TW];                                  // 0..255: height of the ground, one per cell
 EW static u8 hfine[HW*HW];                                 // the same, smoothed, two texels per cell: what the renderer walks
 EW static u8 cmap[HW*HW] __attribute__((aligned(4)));                                  // the colour of each texel, lit by a sun from the north-west
-static s32 ppx, ppy;                                       // where the bug stands, 16.16 cells
-static s32 cam_h;                                          // height of the camera above sea level, 8.8 cells
+IWRAM_DATA static s32 ppx, ppy;                                       // where the bug stands, 16.16 cells
+IWRAM_DATA static s32 cam_h;                                          // height of the camera above sea level, 8.8 cells
 static int g_phz=66;                                        // the eye line (horizon) row: a high kart camera lifts it, which tips the view down
 #define PHZ g_phz
 static int water_lv=70;

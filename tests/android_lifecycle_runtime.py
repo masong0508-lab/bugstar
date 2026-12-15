@@ -135,6 +135,7 @@ game_prefix = r"""
 #include <string.h>
 typedef uint32_t u32;typedef uint16_t u16;typedef uint8_t u8;typedef int8_t s8;
 static u16 video[2],gpio;
+#define IWRAM_DATA /* Desktop and Android use the default data section. */
 #define VRAM video
 #define GP_DATA gpio
 static volatile u16 *page;

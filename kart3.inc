@@ -290,7 +290,7 @@ static void kw_run(void){                                          // the planet
         vsync(); if(m7_on){ oam_flush(); m7_after_vsync(); } else { REG_DISPCNT=(REG_DISPCNT&~(1<<4))|(page_back?(1<<4):0); page_back^=1; oam_flush(); }
         if(kg_fadein && !--kg_fadein) fade(0); }                                                         // (a race that has just started: its first pictures are drawn in the dark, then it fades in)
     fade(1); oam_hide_all(); oam_flush(); music(2); }
-static void kart_world(void){
+__attribute__((noinline)) static void kart_world(void){
     shd_off();
     kw_load(); if(!kw.unlocked) return;
     kw_mode=1; cur_slot=last_slot; grind_load(); hum_load(); form=0; obj_palette(); bug_build();

@@ -45,7 +45,9 @@ static int cw_decades(CW a){ return a.m==0 ? 0 : cn_dig(a.m)-1+a.e; }   // log10
 // ---------------------------------------------------------------- derived figures (CS)
 static CS cs_make(u64 m, int e){
     CS r; if(m==0){ r.m=0; r.e=0; return r; }
-    int d=cn_dig(m); while(d>10){ m/=10; d--; e++; } while(d<10){ m*=10; d++; e--; }
+    // Normalize directly. Already-normalized values need no 64-bit division.
+    while(m>=10000000000ULL){ m/=10; e++; }
+    while(m<1000000000ULL){ m*=10; e--; }
     r.m=m; r.e=e; return r; }
 static CS cs_u(u64 v){ return cs_make(v,0); }
 static CS cs_from_cw(CW a){ return cs_make(a.m,a.e); }

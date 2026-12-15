@@ -74,7 +74,7 @@ typedef struct { u32 seed; s8 key; u8 mode, tadj, sec, bar, cyc, stg, stg_i, mv,
 static MusSt mus;
 static volatile int mus_track=-1, mus_step=0, mus_t=0;
 static volatile u8 mus_hold1=0, mus_hold4=0; static volatile u16 mus_fight=0;
-static volatile int vbl_count=0;
+IWRAM_DATA static volatile int vbl_count=0;
 static void mus_gather(int n, int full);          // (game.inc) read the world: seed, scale, hour, weather, danger
 __attribute__((noinline,used)) static void mus_gen(void);
 static void (*volatile mus_gen_p)(void)=mus_gen;     // (called through a pointer: the interrupt runs from fast RAM and this lives in the cartridge)

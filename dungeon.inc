@@ -8,7 +8,7 @@ enum { FL_FLAG, FL_TILE, FL_DIRT, FL_MOSS, FL_WATER, FL_PLANK, FL_SHALLOW };
 enum { ST_HALL, ST_CRYPT, ST_CAVE, ST_GROTTO, ST_CRYSTAL, NSTYLE };
 static const u8 style_wall[NSTYLE]={M_STONE,M_STONE,M_EARTH,M_MOSS,M_CRYSTAL};
 static const u8 style_floor[NSTYLE]={FL_FLAG,FL_TILE,FL_DIRT,FL_MOSS,FL_TILE};
-static u8 dmap[MW*MW];
+IWRAM_DATA static u8 dmap[MW*MW];
 EW static u8 seen[MW*MW]; static u8 room_seen[10];     // what you have seen on this floor (for the map)
 EW static u8 wmat[MW*MW], fmat[MW*MW], rid[MW*MW], wdec[MW*MW];
 static u16 lampcell[12]; static int nlamps;
@@ -170,8 +170,8 @@ enum { DC_NONE, DC_PANEL, DC_NICHE, DC_DOOR, DC_RUNE, DC_PLAQUE };
 #define FLOOR_ELITE_CHAMP 4                         // distinguish a floor objective target from a random champion
 static s32 tgt_x, tgt_y, up_x, up_y; static int lantk=58;
 EW static DObj dob[NDO]; static int ndo;
-static s32 px_, py_; static int pang;
-static s32 zbuf[120];
+IWRAM_DATA static s32 px_, py_; static int pang;
+IWRAM_DATA static s32 zbuf[120];
 // TERRACE CAVERNS: per-cell floor heights (eighths of a cell), low rail blocks, a per-pixel depth buffer for sprites
 #define TR_CEIL 24
 static int terr_on=0, terr_snap=0; static s32 t_eye=0x8000;
@@ -733,17 +733,17 @@ static void hunt_move(DObj *o, s32 sp){                      // one step along t
 static u8 bayer[16]={0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
 static int hz=89;          // the horizon row; it bobs while you walk and shakes when you are hit
 #define FOC 182            // focal length in pixel rows
-static s32 rd_rel[100], cd_rel[100];                  // floor / ceiling distance by rows from the horizon
-static u8 rl_rel[100], rf_rel[100], cl_rel[100], cf_rel[100];
-static s32 rdx[120], rdy[120];
-static u8 ctyp[120], clit[120], ctex[120], ctu[120]; static u16 ccell[120]; static s16 ctop[120], cbot[120];
-static u8 wbase[120];               // each column's wall ramp base: a reflection only mirrors real wall pixels, never stray ones
-static u8 lvt[160];                 // light level 0..127 plus dither -> shade 0..7
-static u8 bayi[16];
-static s32 camtab[120];
-static u8 fcode[MW*MW], wtex[MW*MW];
-static u16 wramp[20*8], framp[12*8], cramp[2*8];
-static s16 sinI[256];
+IWRAM_DATA static s32 rd_rel[100], cd_rel[100];                  // floor / ceiling distance by rows from the horizon
+IWRAM_DATA static u8 rl_rel[100], rf_rel[100], cl_rel[100], cf_rel[100];
+IWRAM_DATA static s32 rdx[120], rdy[120];
+IWRAM_DATA static u8 ctyp[120], clit[120], ctex[120], ctu[120]; IWRAM_DATA static u16 ccell[120]; IWRAM_DATA static s16 ctop[120], cbot[120];
+IWRAM_DATA static u8 wbase[120];               // each column's wall ramp base: a reflection only mirrors real wall pixels, never stray ones
+IWRAM_DATA static u8 lvt[160];                 // light level 0..127 plus dither -> shade 0..7
+IWRAM_DATA static u8 bayi[16];
+IWRAM_DATA static s32 camtab[120];
+IWRAM_DATA static u8 fcode[MW*MW], wtex[MW*MW];
+IWRAM_DATA static u16 wramp[20*8], framp[12*8], cramp[2*8];
+IWRAM_DATA static s16 sinI[256];
 
 // ---------------------------------------------------------------- baking the light
 static int opaque(int tx,int ty){ if(tx<0||ty<0||tx>=MW||ty>=MW) return 1; int t=dmap[ty*MW+tx]; return t==D_WALL||t==D_PILLAR||t==D_LOCK; }
@@ -1294,7 +1294,7 @@ static void dungeon_enter(void){ auto_run=0;
     for(int i=0;i<NPROJ;i++) proj[i].alive=0;
     for(int i=0;i<8;i++) fnum[i].life=0;
     pet_x=px_; pet_y=py_;
-    for(int c=0;c<120;c++) camtab[c]=((2*c-119)<<16)/120;
+    for(int c=0;c<120;c++) camtab[c]=((2*c-119)*65536)/120;
     for(int i=0;i<160;i++) lvt[i]= (i>>4)>7 ? 7 : (i>>4);
     for(int i=0;i<16;i++) bayi[i]=15-bayer[i];
     for(int i=0;i<MW*MW;i++){ int t=dmap[i], f=fmat[i], x=i%MW, y=i/MW;

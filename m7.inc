@@ -8,16 +8,16 @@
 typedef struct { s16 pa, pb, pc, pd; s32 x, y; } M7Line;   // BG2's affine registers, 0x20..0x2F
 #define M7_TAB(t) ((M7Line*)((t) ? 0x06013600 : 0x06009600))   // a table of 160 lines each (line 0 is set by the CPU, lines 1..159 by the DMA): the two unused ends of the bitmap pages
 typedef u16 M7Dc[160];
-static M7Dc *m7_dc;                              // per line: which page shows (DISPCNT), the same way (2 x 160, in the world builder's scratch)
-static s16 *m7_rowz;                             // per screen row: the depth it shows, 8.8 cells (0 = sky)
+IWRAM_DATA static M7Dc *m7_dc;                              // per line: which page shows (DISPCNT), the same way (2 x 160, in the world builder's scratch)
+IWRAM_DATA static s16 *m7_rowz;                             // per screen row: the depth it shows, 8.8 cells (0 = sky)
 typedef u16 M7Fog[160];
-static M7Fog *m7_fog;                            // per line: BLDALPHA, the haze (2 x 160): far ground fades into the horizon's sky colour (DMA0)
+IWRAM_DATA static M7Fog *m7_fog;                            // per line: BLDALPHA, the haze (2 x 160): far ground fades into the horizon's sky colour (DMA0)
 #define M7_BLD ((1<<2)|(1<<6)|(1<<13))          // BLDCNT: BG2 blended with the backdrop (which is the horizon colour)
 #define M7_PG0 ((volatile u16*)0x06000000)
 #define M7_PG1 ((volatile u16*)0x0600A000)
 #define M7_HUD 64                               // the HUD lives in the first 64 rows: they always come from page 0
 static int m7_tab=0, m7_copy=1;                 // the table on show (the other one is being built); the map must be copied again
-static volatile int m7_arm=0, m7_armed=0;       // arm: a table is ready. armed: the DMA is running
+IWRAM_DATA static volatile int m7_arm=0, m7_armed=0;       // arm: a table is ready. armed: the DMA is running
 static int m7_wx0=0, m7_wy0=0, m7_nwx0=0, m7_nwy0=0;   // the map window in page 1 (its top-left texel), and the next one
 static int m7_horizon=160, m7_nstrip=160, m7_cock=0;   // where the ground stops, the strip being built, cockpit view
 static int m7_sy=0;                             // the kart's screen row (for its dust and sparks)
