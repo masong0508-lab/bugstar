@@ -1,0 +1,109 @@
+name: Stage verified downloads
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing draft release tag
+        required: true
+      runs:
+        description: Successful run IDs in GBA, GBC, Android, Windows, Linux order
+        required: true
+      gbc_sha:
+        description: Expected SHA-256 for the verified Game Boy Color cartridge
+        required: true
+      gbc_revision:
+        description: GBC commit to rebuild if cross-repository artifacts are unavailable
+        required: true
+      verify_only:
+        description: Check a published release without GitHub authentication
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+env:
+  TAG: ${{ inputs.tag }}
+  RUNS: ${{ inputs.runs }}
+  COLOR_HASH: ${{ inputs.gbc_sha }}
+jobs:
+  verify:
+    if: inputs.verify_only
+    runs-on: ubuntu-latest
+    steps:
+      - name: Retrieve every file anonymously and check hashes
+        run: |
+          set -eu
+          [[ "$TAG" =~ ^v[0-9.]+$ ]]
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          for f in SHA256SUMS.txt BugStar-All-Ports.zip BugStar-ROM-Set.zip BugStar.gba BugStar.gbc BugStar-Android.apk BugStar-Android-arm64.apk BugStar-Windows-x64.zip BugStar-Linux-x64.tar.gz; do
+            curl -fsSL --retry 3 "$base/$f" -o "$f"
+          done
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq BugStar-All-Ports.zip
+          unzip -tq BugStar-ROM-Set.zip
+  prepare:
+    if: "!inputs.verify_only && github.ref == 'refs/heads/main'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Collect approved builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          [[ "$TAG" =~ ^v[0-9.]+$ && "$RUNS" =~ ^[0-9]+(\ [0-9]+){4}$ && "$COLOR_HASH" =~ ^[0-9a-f]{64}$ ]]
+          read -r gba gbc android win linux <<< "$RUNS"
+          for run in "$gba" "$android" "$win" "$linux"; do
+            test "$(gh run view "$run" --json conclusion,headBranch --jq '.conclusion+" "+.headBranch')" = 'success main'
+          done
+          gh run download "$gba" -n bugstar-rom -D builds/gba
+          gh run download "$android" -n bugstar-apk -D builds/android
+          gh run download "$android" -n bugstar-apk-arm64-v8a -D builds/arm
+          gh run download "$win" -n BUGSTAR-PC-windows64 -D builds/windows
+          gh run download "$linux" -n BUGSTAR-PC-linux64 -D builds/linux
+          if ! gh run download "$gbc" -R "$GITHUB_REPOSITORY_OWNER/bugstar-gbc" -n bugstar-gbc -D builds/gbc; then
+            echo "REBUILD_COLOR=yes" >> "$GITHUB_ENV"
+          fi
+      - name: Rebuild the public GBC source if needed
+        if: env.REBUILD_COLOR == 'yes'
+        env:
+          REVISION: ${{ inputs.gbc_revision }}
+        run: |
+          set -eu
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          mkdir -p color builds/gbc
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY_OWNER/bugstar-gbc/archive/$REVISION.tar.gz" | tar xz -C color --strip-components=1
+          curl -fsSL --retry 3 https://github.com/gbdk-2020/gbdk-2020/releases/download/4.5.0/gbdk-linux64.tar.gz | tar xz -C "$RUNNER_TEMP"
+          make -C color -j3 GBDK_HOME="$RUNNER_TEMP/gbdk"
+          cp color/bugstar.gbc builds/gbc/
+      - name: Verify the exact GBC image
+        run: |
+          echo "$COLOR_HASH  builds/gbc/bugstar.gbc" | sha256sum -c -
+      - name: Check archives and prepare all ports
+        run: python3 .github/scripts/package_ports.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: downloads
+          path: downloads/
+          if-no-files-found: error
+  stage:
+    needs: prepare
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: downloads
+          path: downloads
+      - name: Attach assets to a draft without publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" downloads/*

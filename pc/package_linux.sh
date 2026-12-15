@@ -30,7 +30,8 @@ tar -C "$root" -czf "out/$name.tar.gz" "$name"
 mkdir "$root/extracted"
 tar -xf "out/$name.tar.gz" -C "$root/extracted"
 cd "$root/extracted/$name"
-ldd ./BUGSTAR | grep -F "$PWD/lib/libSDL2-2.0.so.0"
+resolved=$(ldd ./BUGSTAR | awk '/libSDL2-2.0.so.0 => /{print $3; exit}')
+test "$resolved" -ef "$PWD/lib/libSDL2-2.0.so.0"
 printf 'shot 30\n' > smoke.txt
 ./BUGSTAR --headless --script smoke.txt --frames 60 --out smoke > smoke.log
 grep 'end frame' smoke.log
