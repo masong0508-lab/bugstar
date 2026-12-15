@@ -573,6 +573,7 @@ static const char *const suff[8]={"","OF LIFE","OF MAGIC","OF POWER","OF THE FOX
 typedef struct { u8 it, sub, rar, pre, suf, lvl; } Gear;
 #define BAGMAX 120
 EW static Gear bag[BAGMAX]; static int bag_n=0, bag_sel=0;
+static int bz_bbn; // buyback is transient, scoped to one loaded adventure
 static Gear eqw, eqa, eqc;           // what you bite with, what you wear, your charm
 static u8 berry_map[8], seed_map[6], berry_known[8], seed_known[6];
 
@@ -683,6 +684,9 @@ static void shuffle(u8 *a, int n){ for(int i=0;i<n;i++) a[i]=i; for(int i=n-1;i>
 // ---------------------------------------------------------------- the pet (like Fate's dog): it follows you, fights, and changes when fed fish
 static int pet_hp, pet_maxhp, pet_form, pet_form_t, pet_away_t, pet_down_t, pet_cool, pet_sold_n, pet_sold_g;
 static const char *const pet_form_name[4]={"BUDDY","FIRE BEETLE","STONE BEETLE","STAG KING"};
+// A loaded game brings Buddy home immediately. Credit a pending sale in
+// the saved snapshot without paying it twice in the live game.
+static s64 saved_gold(void){ return pet_away_t ? sadd(gold,pet_sold_g) : gold; }
 static int pet_dmg(void){ static const u8 m[4]={2,4,3,6}; s64 b=sadd(sadd(2,sdiv(sadd(level,pet_lv),2)),pet_lv/2); return clampi(sdiv(smul(b,m[pet_form]),2)); }
 static int pet_xp_next(void){ return 40+pet_lv*pet_lv*12; }
 
@@ -734,7 +738,7 @@ static void ach_check(void){
     for(int i=0;i<NACH;i++) if(!(ach_done>>i&1) && ach_have(i)>=ach[i].goal){ ach_done|=1u<<i; gold+=ach[i].gold; fame+=ach[i].fame;
         char b[40]; scpy(b,"FEAT: "); scat(b,ach[i].name); scat(b," +"); ncat(b,ach[i].gold); scat(b,"G"); say(b); sfx(6); hud_now(); }
 }
-static void new_game(void){ ore_reset(); coil_reset();
+static void new_game(void){ ore_reset(); coil_reset(); bz_bbn=0;
     for(int i=0;i<12;i++) tiers[i]=0; for(int i=0;i<11;i++) st_kills[i]=0; st_fish=st_barrels=st_mined=st_dodges=st_planets=st_uniq=st_tiers=st_floors=0; ach_done=0; pet_xp=0; pet_lv=0; base_mask=0; data_cores=0; outposts_done=0; base_mode=0;
     shuffle(berry_map,8); shuffle(seed_map,6);
     for(int i=0;i<8;i++) berry_known[i]=0; for(int i=0;i<6;i++) seed_known[i]=0;

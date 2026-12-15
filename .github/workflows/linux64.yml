@@ -1,0 +1,36 @@
+name: Linux 64-bit build
+on:
+  push:
+    paths: ['*.inc', '*.c', '*.h', '*.py', 'pc/**', 'net/**', '.github/workflows/linux64.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux64:
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install compiler, generators and SDL
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential python3 python3-numpy python3-pil libsdl2-2.0-0
+      - name: Build and exercise desktop input, saves and world generation
+        run: |
+          bash pc/build.sh
+          bash pc/tests/inputs.sh
+          bash pc/tests/input_edges.sh
+          bash pc/tests/seeds.sh
+          bash pc/tests/determinism.sh
+          cmp pc/out/d1.sav pc/out/d2.sav
+      - name: Package with SDL and check the extracted game
+        run: bash pc/package_linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BUGSTAR-PC-linux64
+          path: pc/out/BUGSTAR-PC-linux64.tar.gz
+          if-no-files-found: error

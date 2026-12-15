@@ -41,6 +41,13 @@ static int cap_pixels(void){return cap;}
 """
 cases=r"""
 int main(void){
+    assert(scale_pointer(-1,120,240)==-1 && scale_pointer(120,120,240)==-1);
+    assert(scale_pointer(300,600,1200)==600 && scale_pointer(0,0,120)==-1);
+    assert(scale_pointer(1000000000,2000000000,5000000)==2500000);
+    for(int w=1;w<8192;w+=13){
+        assert(scale_pointer(w-1,w,240)>=0 && scale_pointer(w-1,w,240)<240);
+        assert(scale_pointer(w,w,240)==-1);
+    }
     mode=0;assert(map_android_regions()&&n==8&&pc_gba_top==PC_GBA_TOP);
     for(int restart=0;restart<12;restart++){
         cleared=0;assert(map_android_regions()&&n==8&&pc_gba_top==PC_GBA_TOP&&cleared==8);
@@ -63,6 +70,6 @@ int main(void){
 """
 with tempfile.TemporaryDirectory() as td:
     c=Path(td)/"compat.c"; exe=Path(td)/"compat"
-    c.write_text(prefix+extract("pc/pc_hw.c","static int map_android_regions(")+"\n"+extract("pc/platform/pc_sdl.c","static void frame_geometry(")+cases)
+    c.write_text(prefix+extract("pc/pc_hw.c","static int map_android_regions(")+"\n"+extract("pc/platform/pc_sdl.c","static void frame_geometry(")+extract("pc/platform/pc_sdl.c","static int scale_pointer(")+cases)
     subprocess.run(["cc","-std=c11","-O1","-fsanitize=undefined","-fno-sanitize-recover=all",str(c),"-lm","-o",str(exe)],check=True)
     subprocess.run([str(exe)],check=True)

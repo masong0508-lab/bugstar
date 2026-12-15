@@ -7,6 +7,8 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 main, game, dungeon = [(root / name).read_text() for name in ("main.c", "game.inc", "dungeon.inc")]
 
+ui = (root / "ui.inc").read_text()
+
 def function(source, signature):
     start = source.index(signature)
     end = source.index("{", start) + 1
@@ -30,7 +32,7 @@ typedef uint32_t u32;
 typedef int64_t s64;
 typedef uint64_t u64;
 """
-code += definitions(game, r'^(?:enum \{ (?:IT_NONE|BE_FOOD|SE_STUN).*|typedef struct .* Gear;|#define BAGMAX .*)$')
+code += definitions(game, r'^(?:enum \{ (?:R_NORMAL|IT_NONE|BE_FOOD|SE_STUN).*|typedef struct .* Gear;|#define BAGMAX .*)$')
 code += definitions(main, r'^#define (?:S64_MAX|PRAD|PBOX|DBG_EDGE).*')
 code += definitions(dungeon, r'^#define MW .*')
 code += r"""
@@ -60,6 +62,44 @@ for src, sig in [(main, "static s64 sadd("), (main, "static s64 sdiv("),
                  (game, "static void use_index(")]:
     code += function(src,sig) + "\n"
 code += r"""
+static s64 gold;
+static int pet_away_t,pet_sold_g,bz_bbn;
+static Gear bz_bb[6];
+"""
+for src, sig in [(game,"static s64 saved_gold("),(game,"static int is_gear("),
+                 (ui,"static void bz_push(const Gear *g){"),(ui,"static int bulk_eligible("),(ui,"static void bulk_remove(")]:
+    code += function(src,sig) + "\n"
+code += r"""
+static void bulk(void){
+    Gear before[BAGMAX],expected[BAGMAX],back[6];
+    const u8 kind[]={IT_THORN,IT_GEM,IT_POTION,IT_CHARM,IT_FISH,IT_SHELL,IT_CRUMB};
+    unsigned count=0;
+    for(int buddy=0;buddy<=1;buddy++)for(int n=1;n<=BAGMAX;n++)for(int cursor=0;cursor<n;cursor++){
+        bag_sel=cursor;bag_n=n;bz_bbn=0;
+        for(int i=0;i<n;i++)bag[i]=(Gear){kind[(i+n)%7],(i+n)%8,(i+n/2)%4,0,0,i};
+        memcpy(before,bag,sizeof bag);
+        for(int i=0;i<bag_n;){
+            Gear g=bag[i];
+            int gear=g.it==IT_SHELL||g.it==IT_THORN||g.it==IT_CHARM;
+            int remove=buddy?((gear && g.rar!=R_UNIQUE)||g.it==IT_GEM||(g.it==IT_FISH&&g.sub==4)):(gear&&g.rar==R_NORMAL);
+            if(!remove){i++;continue;}
+            if(!buddy)bz_push(&g);
+            drop_at(i);
+        }
+        int at=bag_sel,len=bag_n,bb=bz_bbn;
+        memcpy(expected,bag,sizeof bag);memcpy(back,bz_bb,sizeof back);
+        bag_sel=cursor;bag_n=n;bz_bbn=0;memcpy(bag,before,sizeof bag);
+        bulk_remove(buddy);
+        assert(len==bag_n && at==bag_sel && bb==bz_bbn);
+        assert(!memcmp(expected,bag,len*sizeof(Gear)) && !memcmp(back,bz_bb,bb*sizeof(Gear)));
+        count++;
+    }
+    gold=31;pet_sold_g=121;pet_away_t=900;
+    assert(saved_gold()==152 && saved_gold()==152 && gold==31);
+    pet_away_t=0;assert(saved_gold()==31);
+    gold=INT64_MAX-1;pet_away_t=1;assert(saved_gold()==INT64_MAX);
+    printf("%u bulk sales, buyback, quick slots and pending payouts PASS\n",count);
+}
 static void items(void){
     for(int i=0;i<BAGMAX;i++){
         char label[26],prefix[12];snprintf(prefix,sizeof prefix,"%d ",i+1);
@@ -126,10 +166,10 @@ static void movement(void){
     dbg_noclip=1;player_move(0x1000,0);assert(px_>0x5cfff);
     printf("%u collision comparisons PASS, map reads %u -> %u\n",count,old,now);
 }
-int main(void){movement();items();}
+int main(void){movement();items();bulk();}
 """
 with tempfile.TemporaryDirectory() as tmp:
     exe = Path(tmp) / "bag_movement"
     subprocess.run(["cc","-x","c","-std=c11","-O1","-fsanitize=address,undefined",
-                    "-fno-sanitize-recover=all","-o",exe,"-"],input=code,text=True,check=True)
-    subprocess.run([exe],check=True)
+                    "-fno-sanitize-recover=all","-o",exe,"-"],input=code,text=True,check=True,timeout=90)
+    subprocess.run([exe],check=True,timeout=60)

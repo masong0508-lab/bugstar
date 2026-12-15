@@ -337,23 +337,42 @@ static int audio_queue_samples(int nominal,unsigned fill){
     if((unsigned)n>RING-fill)n=(int)(RING-fill);
     return n;
 }
-static int16_t audio_resample(const int16_t *src,int nominal,int count,int i,int ch){
-    // Linear interpolation with integer arithmetic; final sample is clamped.
-    if(count<=0||nominal<=0)return 0;
-    unsigned p=(unsigned)i*(unsigned)nominal,lo=p/(unsigned)count,frac=p%(unsigned)count;
-    unsigned hi=lo+1<(unsigned)nominal?lo+1:lo;
-    int a=src[lo*2+ch],b=src[hi*2+ch];
-    return (int16_t)(a+(b-a)*(int)frac/count);
+// One phase accumulator serves both channels. The common no-correction
+// path copies contiguous samples, splitting only at the end of the ring.
+static void audio_enqueue(int16_t *out,unsigned w,const int16_t *src,int nominal,int count){
+    if(count<=0||nominal<=0)return;
+    unsigned at=w%RING;
+    if(count==nominal){
+        unsigned head=(unsigned)count<RING-at?(unsigned)count:RING-at;
+        memcpy(out+2*at,src,head*2*sizeof(*out));
+        if(head<(unsigned)count)memcpy(out,src+2*head,(count-head)*2*sizeof(*out));
+        return;
+    }
+    int lo=0,frac=0;
+    for(int i=0;i<count;i++){
+        int hi=lo+1<nominal?lo+1:lo;
+        for(int ch=0;ch<2;ch++){
+            int a=src[lo*2+ch],b=src[hi*2+ch];
+            out[at*2+ch]=(int16_t)(a+(b-a)*frac/count);
+        }
+        frac+=nominal;
+        while(frac>=count){frac-=count;lo++;}
+        if(++at==RING)at=0;
+    }
 }
 static unsigned ring_fill(void){return __atomic_load_n(&wr_i,__ATOMIC_ACQUIRE)-__atomic_load_n(&rd_i,__ATOMIC_ACQUIRE);}
 static unsigned long audio_underruns(void){return __atomic_load_n(&underruns,__ATOMIC_RELAXED);}
 static void audio_cb(void *u,Uint8 *stream,int len){
-    (void)u;memset(stream,0,len);int16_t *o=(int16_t*)stream;int n=len/4;
-    unsigned r=__atomic_load_n(&rd_i,__ATOMIC_RELAXED),w=__atomic_load_n(&wr_i,__ATOMIC_ACQUIRE),miss=0;
-    for(int i=0;i<n;i++){
-        if(r!=w){o[i*2]=ring[(r%RING)*2];o[i*2+1]=ring[(r%RING)*2+1];r++;}
-        else miss++;
-    }
+    (void)u;
+    if(len<=0)return;
+    unsigned n=(unsigned)len/4;
+    unsigned r=__atomic_load_n(&rd_i,__ATOMIC_RELAXED),w=__atomic_load_n(&wr_i,__ATOMIC_ACQUIRE);
+    unsigned take=w-r<n?w-r:n,miss=n-take;
+    unsigned at=r%RING,head=take<RING-at?take:RING-at;
+    if(head)memcpy(stream,ring+at*2,head*4);
+    if(take>head)memcpy(stream+head*4,ring,(take-head)*4);
+    if(take*4<(unsigned)len)memset(stream+take*4,0,len-take*4);
+    r+=take;
     if(miss)__atomic_fetch_add(&underruns,miss,__ATOMIC_RELAXED);
     __atomic_store_n(&rd_i,r,__ATOMIC_RELEASE);
 }
@@ -396,11 +415,8 @@ static void audio_frame(void){
         int n=audio_queue_samples(nominal,fill);
         if(!n)a_skips++;else if(fill<96)a_pads++;
         unsigned w=__atomic_load_n(&wr_i,__ATOMIC_RELAXED);
-        for(int i=0;i<n;i++){
-            ring[(w%RING)*2]=audio_resample(buf,nominal,n,i,0);
-            ring[(w%RING)*2+1]=audio_resample(buf,nominal,n,i,1);
-            w++;
-        }
+        audio_enqueue(ring,w,buf,nominal,n);
+        w+=(unsigned)n;
         __atomic_store_n(&wr_i,w,__ATOMIC_RELEASE);
     }
     if(g_wav){fwrite(buf,4,nominal,g_wav);g_wav_n+=nominal;}
@@ -951,9 +967,12 @@ static void sim_vsync(void);          // test hook, defined with the pacing belo
 static int mobile_menu_only(int overlay,int touch,int open,int edit,int capture){
     return overlay&&touch&&open&&!edit&&!capture;
 }
-static int mobile_menu_due(uint64_t now,uint64_t *next){
-    if(*next&&now<*next)return 0;
-    *next=now+33; // cap idle menu redraws to about 30/s
+// Keep polling input while a static mobile menu cools down. A tap, resize,
+// app transition or controller action bypasses the idle timer immediately.
+static int mobile_menu_due(uint64_t now,uint64_t *next,uint64_t *active_until,int wake){
+    if(wake||!*next)*active_until=now+1200;
+    if(!wake&&*next&&now<*next)return 0;
+    *next=now+(now<*active_until?33:125);
     return 1;
 }
 static void present_game(int with_overlay){
@@ -1145,8 +1164,11 @@ static int tg_pick(const TGeo *g, int px, int py){       // the round button or 
         if(sc<bs){ bs=sc; best=i; } }
     return best; }
 static uint32_t tg_state(uint16_t *dirs){       // every finger: the bit mask of the pressed buttons (1<<TC_...) and the D-pad directions as GBA key bits
+    int first=0;
+    while(first<10 && !tfing[first].on)first++;
+    if(first==10){ *dirs=0; return 0; }
     TGeo g[TC_N]; tl_geo(g); uint32_t el=0; uint16_t dm=0;
-    for(int f=0;f<10;f++){ if(!tfing[f].on) continue; int px=(int)(tfing[f].x*dw_), py=(int)(tfing[f].y*dh_);
+    for(int f=first;f<10;f++){ if(!tfing[f].on) continue; int px=(int)(tfing[f].x*dw_), py=(int)(tfing[f].y*dh_);
         int dx=px-g[TC_DPAD].cx, dy=py-g[TC_DPAD].cy, R=g[TC_DPAD].r, dz=R/6;
         if((long)dx*dx+(long)dy*dy < (long)R*R && (abs(dx)>dz || abs(dy)>dz)){
             if(abs(dx)*10 > abs(dy)*4) dm|= dx>0 ? 1<<4 : 1<<5;
@@ -1182,6 +1204,7 @@ static void touch_event(const SDL_Event *e){
     // A surface can temporarily be 0x0 during rotation or backgrounding.
     // The editor must obey this guard too (it divides by drawable size).
     if(!g_touch||g_bg||dw_<=0||dh_<=0)return;
+    if(g_paused_focus){touch_release_all();return;}
 #ifdef PC_ANDROID
     // SDL can report a changed surface before its size event is dequeued.
     // Discard touches against old drawable dimensions until the next draw.
@@ -1410,7 +1433,30 @@ static int bounded_key_down(int c,int count,const uint8_t *keys,const uint8_t *c
     if(c<=0)return 0;
     return (keys&&c<count&&keys[c])||(cached&&c<512&&cached[c]);
 }
-static uint16_t read_keys(void){
+// Keyboard, controller and mouse presses can start and end between two
+// gameplay samples, especially after a long frame. Deliver each tap once.
+static uint16_t pending_keys, pending_mouse, blocked_keys;
+static void pointer_reset(void){
+    pc_mouse_x=pc_mouse_y=-1;
+    pc_mouse_b=pc_mouse_wheel=0;
+    pending_mouse=0;
+}
+static void input_reset(void){
+    memset(kst,0,sizeof kst);
+    pointer_reset();touch_release_all();
+    pending_keys=blocked_keys=0;
+}
+static int scale_pointer(int x,int logical,int drawable){
+    if(logical<=0 || drawable<=0 || x<0 || x>=logical)return -1;
+    return (int)((int64_t)x*drawable/logical);
+}
+static uint16_t sample_actions(uint16_t held){
+    blocked_keys&=held;
+    uint16_t down=(held&~blocked_keys)|pending_keys;
+    pending_keys=0;
+    return down;
+}
+static uint16_t physical_keys(void){
     uint16_t down=0;int nk=0;const Uint8 *ks=SDL_GetKeyboardState(&nk);
     for(int b=0;b<NB;b++)for(int sl=0;sl<2;sl++)
         if(bounded_key_down(C.kb[b][sl],nk,ks,kst))down|=1<<b;
@@ -1420,6 +1466,10 @@ static uint16_t read_keys(void){
         if(lx>dz) down|=1<<4; if(lx<-dz) down|=1<<5; if(ly<-dz) down|=1<<6; if(ly>dz) down|=1<<7;
         if(SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_TRIGGERRIGHT)>16000) down|=1<<8; if(SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_TRIGGERLEFT)>16000) down|=1<<9;
     }
+    return down;
+}
+static uint16_t read_keys(void){
+    uint16_t down=sample_actions(physical_keys())|pending_mouse; pending_mouse=0;
     if(C.mouse && !menu_open && pc_mouse_x>=0){ if(pc_mouse_b&1) down|=1; if(pc_mouse_b&2) down|=2; }
     if(C.mouse && !menu_open && pc_mouse_wheel){ if(pc_mouse_wheel>0){ down|=1<<6; pc_mouse_wheel--; } else { down|=1<<7; pc_mouse_wheel++; } }
     down|=touch_keys();
@@ -1434,14 +1484,14 @@ static void rumble_frame(void){
 // ---- the app's life cycle (Android: home button, another app, screen off; also SDL_APP_TERMINATING). In the background the game does not step and makes no sound; coming back
 // starts a fresh clock (g_pace_reset): the minutes it was away are not played catch-up. The save is flushed on the game's own thread (g_app_save, in pump_events).
 static void touch_release_all(void);
-static void app_background(void){ pc_mp_suspend(); g_bg=1; g_app_save=1; touch_release_all(); audio_suspend();
+static void app_background(void){ pc_mp_suspend(); g_bg=1; g_app_save=1; input_reset(); audio_suspend();
 #ifdef PC_ANDROID
     __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_LIFE","background pause instance=%u",android_instance);
 #endif
 }
 static void app_foreground(void){
     if(!g_bg && !g_app_resume) return;
-    g_bg=0; g_app_resume=0; g_pace_reset=1; memset(kst,0,sizeof kst); touch_release_all();
+    g_bg=0; g_app_resume=0; g_pace_reset=1; input_reset();
 #ifdef PC_ANDROID
     pad_report_visible=0;
     __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_LIFE","foreground resume instance=%u",android_instance);
@@ -1454,12 +1504,13 @@ static int SDLCALL app_watch(void *u, SDL_Event *e){        // called at once on
     else if(e->type==SDL_APP_DIDENTERFOREGROUND || e->type==SDL_APP_WILLENTERFOREGROUND){ g_app_resume=1; }
     return 1;
 }
-static void open_menu(void){ touch_release_all();tm_page=-1;menu_open=1; menu_page=P_MAIN; menu_sel=0; menu_wait=0; mp_choice=0; for(int i=0;i<7;i++) if(mp_val(i)==C.max_mp) mp_choice=i; }
+static void open_menu(void){ input_reset();tm_page=-1;menu_open=1; menu_page=P_MAIN; menu_sel=0; menu_wait=0; mp_choice=0; for(int i=0;i<7;i++) if(mp_val(i)==C.max_mp) mp_choice=i; }
 static void inject_step(void);
-static void pump_events(void){
-    SDL_Event e; inject_step();
+static int pump_events(void){
+    SDL_Event e; int wake=0; inject_step();
     if(g_app_save){ g_app_save=0; pc_save_flush(1); cfg_save(); }          // the app is going to the background (Android): the save is on disk before the system may kill the process
     while(SDL_PollEvent(&e)){
+        if(e.type!=SDL_CONTROLLERAXISMOTION && e.type!=SDL_JOYAXISMOTION && e.type!=SDL_SENSORUPDATE)wake=1;
         switch(e.type){
         case SDL_QUIT: cfg_save(); pc_quit_now(); break;
         case SDL_DISPLAYEVENT: g_pace_reset=1; break;                 // the monitor changed (refresh rate, plugged in/out): the game's clock does not care
@@ -1477,39 +1528,58 @@ static void pump_events(void){
             g_pace_reset=1;      // any window event (move, size, minimise, restore, focus): the next frame starts a fresh clock, no burst of catch-up frames
             if(e.window.event==SDL_WINDOWEVENT_SIZE_CHANGED && !C.fullscreen && !(SDL_GetWindowFlags(win)&SDL_WINDOW_MINIMIZED)){ int w,h; SDL_GetWindowSize(win,&w,&h); if(w>=240&&h>=160){ C.win_w=w; C.win_h=h; } }
             if(e.window.event==SDL_WINDOWEVENT_SIZE_CHANGED){
-                touch_release_all();tm_page=-1;
+                pointer_reset();touch_release_all();tm_page=-1;
                 int w,h;if(SDL_GetRendererOutputSize(ren,&w,&h)==0&&w>0&&h>0){dw_=w;dh_=h;}
                 else {dw_=dh_=0;}
             }
-            if(e.window.event==SDL_WINDOWEVENT_FOCUS_LOST)touch_release_all();
-            if(e.window.event==SDL_WINDOWEVENT_FOCUS_LOST) memset(kst,0,sizeof kst);
+            if(e.window.event==SDL_WINDOWEVENT_FOCUS_LOST)input_reset();
+            if(e.window.event==SDL_WINDOWEVENT_LEAVE)pointer_reset();
             if(e.window.event==SDL_WINDOWEVENT_FOCUS_LOST && C.pause_unfocus) g_paused_focus=1;
             if(e.window.event==SDL_WINDOWEVENT_FOCUS_GAINED) g_paused_focus=0;
             break;
-        case SDL_MOUSEMOTION: case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP:
+        case SDL_MOUSEMOTION: case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
+            if(g_bg||g_paused_focus)break;
+            int w,h;SDL_GetWindowSize(win,&w,&h);
+            int ex=scale_pointer(e.type==SDL_MOUSEMOTION?e.motion.x:e.button.x,w,dw_);
+            int ey=scale_pointer(e.type==SDL_MOUSEMOTION?e.motion.y:e.button.y,h,dh_);
+            if(ex<0||ey<0){pointer_reset();break;}
             if(menu_open && g_touch){
                 // Desktop touch preview also accepts a mouse, scaled to drawable pixels.
                 // Android uses genuine finger events (touch-to-mouse is disabled).
                 if(g_touch==2 && !ted_on && e.type==SDL_MOUSEBUTTONDOWN && e.button.button==SDL_BUTTON_LEFT){
-                    int w,h;SDL_GetWindowSize(win,&w,&h);
-                    if(w>0&&h>0)touch_menu_input((int)((int64_t)e.button.x*dw_/w),(int)((int64_t)e.button.y*dh_/h));
+                    touch_menu_input(ex,ey);
                 }
                 break;
             }
-            if(menu_open && !menu_wait){ int ex = e.type==SDL_MOUSEMOTION ? e.motion.x : e.button.x, ey = e.type==SDL_MOUSEMOTION ? e.motion.y : e.button.y;
+            if(menu_open && !menu_wait){
                 int hit = m_lh>0 && ex>=m_x0 && ex<m_x0+m_pw ? (ey-(m_y1-m_gs))/m_lh : -1; if(ey<m_y1-m_gs) hit=-1; if(hit>=m_n) hit=-1;
                 if(e.type==SDL_MOUSEMOTION){ if(hit>=0) menu_sel=hit; }
                 else if(e.type==SDL_MOUSEBUTTONDOWN){
                     if(e.button.button==SDL_BUTTON_RIGHT) menu_key(SDLK_ESCAPE,SDL_SCANCODE_ESCAPE);
-                    else if(e.button.button==SDL_BUTTON_LEFT){ if(menu_page==P_ABOUT||menu_page==P_HELP||menu_page==P_TLEGEND) menu_key(SDLK_ESCAPE,SDL_SCANCODE_ESCAPE);
-                        else if(hit>=0){ menu_sel=hit; Item it[24]; int n; menu_build(it,&n); Item *q=&it[hit];
+                    else if(e.button.button==SDL_BUTTON_LEFT){ if(menu_page==P_ABOUT||menu_page==P_HELP||menu_page==P_TLEGEND||menu_page==P_LANHELP) menu_key(SDLK_ESCAPE,SDL_SCANCODE_ESCAPE);
+                        else if(hit>=0){ menu_sel=hit; Item it[24]; int n; menu_build(it,&n); if(hit>=n){menu_sel=0;break;} Item *q=&it[hit];
                             if(q->kind==0) menu_key(SDLK_RETURN,0); else if(ex < m_x0+m_pw/2 + (q->kind==2?0:m_pw/4)) menu_key(SDLK_LEFT,0); else menu_key(SDLK_RIGHT,0); } } }
                 break; }
             if(menu_open) break;
-            { int W,H,linear,smooth; SDL_Rect dst; frame_geometry(&W,&H,&dst,&linear,&smooth); int ex = e.type==SDL_MOUSEMOTION ? e.motion.x : e.button.x, ey = e.type==SDL_MOUSEMOTION ? e.motion.y : e.button.y;
-            int mx=(ex-dst.x)*240/(dst.w?dst.w:1), my=(ey-dst.y)*160/(dst.h?dst.h:1); if(mx<0||my<0||mx>=240||my>=160){ pc_mouse_x=-1; pc_mouse_y=-1; } else { pc_mouse_x=mx; pc_mouse_y=my; }
-            if(e.type!=SDL_MOUSEMOTION){ int bit = e.button.button==SDL_BUTTON_LEFT ? 1 : e.button.button==SDL_BUTTON_RIGHT ? 2 : 0; if(e.type==SDL_MOUSEBUTTONDOWN) pc_mouse_b|=bit; else pc_mouse_b&=~bit; } break; }
-        case SDL_MOUSEWHEEL: if(menu_open){ if(e.wheel.y>0) menu_key(SDLK_UP,0); else if(e.wheel.y<0) menu_key(SDLK_DOWN,0); } else pc_mouse_wheel += e.wheel.y; break;
+            int W,H,linear,smooth;SDL_Rect dst;frame_geometry(&W,&H,&dst,&linear,&smooth);
+            pc_mouse_x=scale_pointer(ex-dst.x,dst.w,240);
+            pc_mouse_y=scale_pointer(ey-dst.y,dst.h,160);
+            if(pc_mouse_x<0||pc_mouse_y<0){pc_mouse_x=pc_mouse_y=-1;pc_mouse_b=0;break;}
+            if(e.type!=SDL_MOUSEMOTION){
+                int bit=e.button.button==SDL_BUTTON_LEFT?1:e.button.button==SDL_BUTTON_RIGHT?2:0;
+                if(e.type==SDL_MOUSEBUTTONDOWN){ pc_mouse_b|=bit; if(C.mouse)pending_mouse|=bit; }
+                else pc_mouse_b&=~bit;
+            }
+            break;
+        }
+        case SDL_MOUSEWHEEL: {
+            if(g_bg||g_paused_focus)break;
+            int64_t delta=e.wheel.y;
+            if(e.wheel.direction==SDL_MOUSEWHEEL_FLIPPED)delta=-delta;
+            if(menu_open){ if(delta>0) menu_key(SDLK_UP,0); else if(delta<0) menu_key(SDLK_DOWN,0); }
+            else { delta+=pc_mouse_wheel; pc_mouse_wheel=delta>16?16:delta<-16?-16:(int)delta; }
+            break;
+        }
         case SDL_FINGERDOWN: case SDL_FINGERMOTION: case SDL_FINGERUP: touch_event(&e); break;
         case SDL_RENDER_DEVICE_RESET: case SDL_RENDER_TARGETS_RESET:
             tg_flush();  // rebuild the game texture as well as touch graphics after Android EGL loss
@@ -1520,25 +1590,31 @@ static void pump_events(void){
         case SDL_CONTROLLERDEVICEADDED: pad_open(); break;
         case SDL_CONTROLLERDEVICEREMOVED: if(pad && e.cdevice.which==SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad))){ SDL_GameControllerClose(pad); pad=0; say_toast("GAMEPAD REMOVED"); pad_open(); if(g_touch==1&&!pad){g_thide=0;touch_release_all();} } break;
         case SDL_CONTROLLERBUTTONDOWN:
+            if(g_bg||g_paused_focus||!pad||e.cbutton.which!=SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)))break;
             if(g_touch==1){g_thide=1;touch_release_all();}      // a gamepad button: the on-screen pad goes away until the next touch
-            if(menu_open) menu_pad(e.cbutton.button);
+            if(menu_open){menu_pad(e.cbutton.button);if(!menu_open)blocked_keys=physical_keys();}
             else if(e.cbutton.button==SDL_CONTROLLER_BUTTON_GUIDE) open_menu();
             else if((e.cbutton.button==SDL_CONTROLLER_BUTTON_START && SDL_GameControllerGetButton(pad,SDL_CONTROLLER_BUTTON_BACK)) || (e.cbutton.button==SDL_CONTROLLER_BUTTON_BACK && SDL_GameControllerGetButton(pad,SDL_CONTROLLER_BUTTON_START))) open_menu();
+            else for(int i=0;i<NB;i++)if(C.pad[i]==e.cbutton.button)pending_keys|=1u<<i;
             break;
         case SDL_TEXTINPUT: if(menu_open && menu_page==P_LAN && lan_ip_edit)lan_text(e.text.text);break;
         case SDL_KEYUP: if((unsigned)e.key.keysym.scancode<sizeof kst) kst[e.key.keysym.scancode]=0; break;
         case SDL_KEYDOWN:
+            if(g_bg||g_paused_focus)break;
             if(g_touch==1 && e.key.keysym.sym!=SDLK_AC_BACK && e.key.keysym.sym!=SDLK_MENU && !menu_open){g_thide=1;touch_release_all();}      // a real keyboard: the on-screen pad goes away until the next touch
             if((unsigned)e.key.keysym.scancode<sizeof kst) kst[e.key.keysym.scancode]=1;
             if(e.key.repeat && !menu_open) break;
-            if(e.key.keysym.sym==SDLK_F11 || (e.key.keysym.sym==SDLK_RETURN && (e.key.keysym.mod&KMOD_ALT))){ toggle_fullscreen(); break; }
+            if(e.key.keysym.sym==SDLK_F11 || (e.key.keysym.sym==SDLK_RETURN && (e.key.keysym.mod&KMOD_ALT))){ toggle_fullscreen(); blocked_keys=physical_keys(); break; }
             if(e.key.keysym.sym==SDLK_F12){ shot_pending=1; break; }
             if(e.key.keysym.sym==SDLK_F3){ C.show_fps=!C.show_fps; break; }
-            if(menu_open){ if(e.key.keysym.sym==SDLK_AC_BACK) menu_key(SDLK_ESCAPE,SDL_SCANCODE_ESCAPE); else menu_key(e.key.keysym.sym,e.key.keysym.scancode); break; }
+            if(menu_open){ if(e.key.keysym.sym==SDLK_AC_BACK) menu_key(SDLK_ESCAPE,SDL_SCANCODE_ESCAPE); else menu_key(e.key.keysym.sym,e.key.keysym.scancode); if(!menu_open)blocked_keys=physical_keys(); break; }
             if(e.key.keysym.sym==SDLK_ESCAPE || e.key.keysym.sym==SDLK_F1 || e.key.keysym.sym==SDLK_AC_BACK){ open_menu(); break; }
+            if(e.key.keysym.scancode!=SDL_SCANCODE_UNKNOWN)
+                for(int i=0;i<NB;i++)if(C.kb[i][0]==e.key.keysym.scancode||C.kb[i][1]==e.key.keysym.scancode)pending_keys|=1u<<i;
             break;
         }
     }
+    return wake;
 }
 
 
@@ -1554,6 +1630,13 @@ static void inject_step(void){
     if(inj_wait>0){ inj_wait--; return; }
     inj_wait=-1; char a[64]="",b[64]="",c[64]=""; int x=0,y=0,k; SDL_Event e; SDL_zero(e);
     if(sscanf(inj_cmd,"key %63s %63s",a,b)==2){ SDL_Scancode sc=SDL_GetScancodeFromName(b); if(sc==SDL_SCANCODE_UNKNOWN){ fprintf(stderr,"EV bad key %s\n",b); return; } e.type=!strcmp(a,"down")?SDL_KEYDOWN:SDL_KEYUP; e.key.keysym.scancode=sc; e.key.keysym.sym=SDL_GetKeyFromScancode(sc); e.key.state=e.type==SDL_KEYDOWN; SDL_PushEvent(&e); }
+    else if(sscanf(inj_cmd,"tap %63s",a)==1){
+        e.key.keysym.scancode=SDL_GetScancodeFromName(a);e.key.keysym.sym=SDL_GetKeyFromScancode(e.key.keysym.scancode);
+        e.type=SDL_KEYDOWN;SDL_PushEvent(&e);e.type=SDL_KEYUP;SDL_PushEvent(&e);
+    }
+    else if(sscanf(inj_cmd,"focus %d",&x)==1){
+        e.type=SDL_WINDOWEVENT;e.window.event=x?SDL_WINDOWEVENT_FOCUS_GAINED:SDL_WINDOWEVENT_FOCUS_LOST;SDL_PushEvent(&e);
+    }
     else if(!strncmp(inj_cmd,"pad attach",10)){
         #if SDL_VERSION_ATLEAST(2,0,16)
         SDL_VirtualJoystickDesc d; SDL_zero(d); d.version=SDL_VIRTUAL_JOYSTICK_DESC_VERSION; d.type=SDL_JOYSTICK_TYPE_GAMECONTROLLER; d.naxes=SDL_CONTROLLER_AXIS_MAX; d.nbuttons=SDL_CONTROLLER_BUTTON_MAX; d.name="BUGSTAR TEST PAD";
@@ -1687,7 +1770,8 @@ void plat_frame(void){
     pump_events();
     int was_paused=0;
 #ifdef PC_ANDROID
-    uint64_t next_menu_draw=0;
+    uint64_t next_menu_draw=0,menu_active_until=0;
+    int menu_wake=1;
 #endif
     while(menu_open || g_paused_focus || g_bg){                // paused: game simulation does not step
         was_paused=1; audio_suspend(); uint64_t t0=SDL_GetPerformanceCounter();
@@ -1695,11 +1779,15 @@ void plat_frame(void){
 #ifdef PC_ANDROID
         int idle_menu=!g_bg&&mobile_menu_only(1,g_touch,menu_open,ted_on,shot_pending);
         if(!idle_menu)next_menu_draw=0;
-        if(!g_bg&&(!idle_menu||mobile_menu_due(SDL_GetTicks64(),&next_menu_draw)))present_game(1);
+        if(!g_bg&&(!idle_menu||mobile_menu_due(SDL_GetTicks64(),&next_menu_draw,&menu_active_until,menu_wake)))present_game(1);
 #else
         if(!g_bg) present_game(1);
 #endif
+#ifdef PC_ANDROID
+        menu_wake=pump_events();
+#else
         pump_events();
+#endif
         if(g_bg) SDL_Delay(50);
 #ifdef PC_ANDROID
         else if(idle_menu) SDL_Delay(8); // poll inputs frequently, redraw separately
@@ -1758,11 +1846,10 @@ void plat_close(void){
 extern int __stdcall CreateDirectoryA(const char *, void *);
 static void pc_mkdir_p(const char *path){ char t[1300]; size_t n=strlen(path); if(n>=sizeof t) return; memcpy(t,path,n+1);
     for(size_t i=1;i<=n;i++){ if(t[i]=='/'||t[i]=='\\'||t[i]==0){ char c=t[i]; t[i]=0; if(i>2||t[1]!=':') CreateDirectoryA(t,0); t[i]=c; if(!c) break; } } }
-#endif
-static void mkdirs(const char *p){ (void)p; }
-#ifdef PC_ANDROID
+#else
 #include <sys/stat.h>
-static void android_mkdir_p(const char *path){
+static void pc_mkdir_p(const char *path){
+    if(!path||!*path||strlen(path)>=1300)return;
     char b[1300]; snprintf(b,sizeof b,"%s",path);
     for(char *q=b+1; *q; q++) if(*q=='/'){ *q=0; mkdir(b,0775); *q='/'; }
     mkdir(b,0775); }
@@ -1773,31 +1860,22 @@ int plat_paths(int argc, char **argv){            // finds the folders; call bef
     const char *data=NULL; int portable=0;
     for(int i=1;i<argc;i++){ if(!strcmp(argv[i],"--data")&&i+1<argc) data=argv[++i]; else if(!strcmp(argv[i],"--portable")) portable=1; }
     char *pp=NULL;
-    if(data){ snprintf(g_pref,sizeof g_pref,"%s%s",data, (data[strlen(data)-1]=='/'||data[strlen(data)-1]=='\\')?"":"/"); }
+    if(data && *data){ snprintf(g_pref,sizeof g_pref,"%s%s",data, (data[strlen(data)-1]=='/'||data[strlen(data)-1]=='\\')?"":"/"); }
     else {
         if(!portable){ char *bp=SDL_GetBasePath(); if(bp){ char t[1200]; snprintf(t,sizeof t,"%sportable.txt",bp); FILE *f=fopen(t,"r"); if(f){ fclose(f); portable=1; snprintf(g_pref,sizeof g_pref,"%sdata/",bp); } SDL_free(bp); } }
         else { char *bp=SDL_GetBasePath(); snprintf(g_pref,sizeof g_pref,"%sdata/",bp?bp:"./"); if(bp) SDL_free(bp); }
         if(!portable){ pp=SDL_GetPrefPath(NULL,"BUGSTAR"); if(!pp) pp=SDL_GetPrefPath("BUGSTAR","BUGSTAR"); snprintf(g_pref,sizeof g_pref,"%s",pp?pp:"./"); }
     }
     if(pp) SDL_free(pp);
-#ifdef _WIN32
+    // Create directories directly, including portable paths with apostrophes.
     pc_mkdir_p(g_pref);
-#elif defined(PC_ANDROID)
-    // patch 35: no shell on the launch path (system() forks the whole app); mkdir -p done here
-    { char d[1300]; android_mkdir_p(g_pref); snprintf(d,sizeof d,"%sscreenshots",g_pref); android_mkdir_p(d); }
-#else
-    { char cmd[1300]; snprintf(cmd,sizeof cmd,"mkdir -p '%s' '%sscreenshots' 2>/dev/null",g_pref,g_pref); if(system(cmd)){} }
-#endif
+    { char d[1300]; snprintf(d,sizeof d,"%sscreenshots",g_pref); pc_mkdir_p(d); }
     snprintf(g_savepath,sizeof g_savepath,"%sbugstar.sav",g_pref); snprintf(g_cfgpath,sizeof g_cfgpath,"%ssettings.ini",g_pref); snprintf(g_shotdir,sizeof g_shotdir,"%sscreenshots/",g_pref);
 #ifdef PC_ANDROID
     __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_SAVE","cartridge path=%s",g_savepath);
     transfer_result=transfer_apply(g_savepath);
     if(transfer_result) __android_log_print(ANDROID_LOG_INFO,"BUGSTAR_SAVE","restore result=%d",transfer_result);
 #endif
-#ifdef _WIN32
-    { char d[1300]; snprintf(d,sizeof d,"%sscreenshots",g_pref); pc_mkdir_p(d); }
-#endif
-    (void)mkdirs;
     return 0;
 }
 int plat_open(int argc, char **argv){
@@ -1814,7 +1892,7 @@ int plat_open(int argc, char **argv){
     g_bg=g_app_save=g_app_resume=g_pace_reset=0;g_paused_focus=0;
     g_first_run=g_help_first=g_size_arg=g_quiet=0;
     g_touch=1;g_thide=0;g_no_audio=0;g_fast=0;
-    memset(kst,0,sizeof kst);g_lastkeys=0;touch_release_all();
+    input_reset();g_lastkeys=0;
     ted_on=0;ted_sel=-1;tm_page=-1;tm_info_first=0;pad_report_visible=0;
     dw_=dh_=0;shot_pending=0;toast[0]=0;toast_until=0;saved_at=0;
     fps_n=present_n=0;fps_show=tick_show=0;a_acc=0;

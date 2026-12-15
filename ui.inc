@@ -917,11 +917,38 @@ static void credits(void){
 }
 
 // ---------------------------------------------------------------- the character screen (START): four pages
-static int send_pet_to_sell(void){
+static void bz_push(const Gear *g);
+static int bulk_eligible(const Gear *g,int buddy){
+    if(is_gear(g)) return buddy ? g->rar!=R_UNIQUE : g->rar==R_NORMAL;
+    return buddy && (g->it==IT_GEM || (g->it==IT_FISH && g->sub==4));
+}
+// Stable compaction keeps the selection on the same surviving item, or
+// the next survivor when the selection itself sells. Preserve sale order.
+static void bulk_remove(int buddy){
+    int out=0,sel=0;
+    for(int i=0;i<bag_n;i++){
+        if(bulk_eligible(&bag[i],buddy)){
+            if(!buddy) bz_push(&bag[i]);
+        }else{
+            if(i<bag_sel) sel++;
+            if(out!=i) bag[out]=bag[i];
+            out++;
+        }
+    }
+    bag_n=out;
+    bag_sel=sel<out ? sel : out ? out-1 : 0;
+}
+static int send_pet_to_sell(volatile u16 *pg){
     if(pet_away_t||pet_down_t){ say("BUDDY ISN'T HERE"); return 0; }
-    int n=0, g=0;
-    for(int i=0;i<bag_n;){ int it=bag[i].it; if(((it==IT_THORN||it==IT_SHELL||it==IT_CHARM) && bag[i].rar!=R_UNIQUE)||it==IT_GEM||(it==IT_FISH&&bag[i].sub==4)){ g+=item_value(&bag[i]); n++; drop_at(i); } else i++; }
+    int n=0,g=0,rare=0;
+    for(int i=0;i<bag_n;i++) if(bulk_eligible(&bag[i],1)){
+        g+=item_value(&bag[i]); n++;
+        if(is_gear(&bag[i]) && bag[i].rar==R_RARE) rare++;
+    }
     if(!n){ say("NOTHING FOR BUDDY TO SELL"); return 0; }
+    char offer[40]; scpy(offer,"SELL "); ncat(offer,n); scat(offer," ITEMS FOR "); ncat(offer,g); scat(offer,"G?");
+    if(!confirm(pg,offer,rare?"INCLUDES RARE GEAR!":"BUDDY WILL RETURN WITH GOLD")) return 0;
+    bulk_remove(1);
     pet_sold_n=n; pet_sold_g=g; pet_away_t=900; say("BUDDY RUNS OFF TO SELL YOUR GEAR"); return 1;
 }
 // ---------------------------------------------------------------- the SYSTEM page: save, load, options, quit
@@ -1225,7 +1252,11 @@ static void char_screen_(volatile u16 *pg){
             if(page==5){ sys_action(pg,cur); if(sys_req) break; }
             if(page==8){ if(extras_press(pg,cur)) break; }
         }
-        if(HIT(K_B) && page==1 && bag_n){
+        if(HIT(K_B) && !HIT(K_A) && page==1 && bag_n){
+            if(is_gear(&bag[cur]) && bag[cur].rar>=R_RARE &&
+               !confirm(pg,bag[cur].rar==R_UNIQUE?"SCRAP THIS UNIQUE ITEM?":"SCRAP THIS RARE ITEM?","THIS CANNOT BE UNDONE")){
+                dirty=1; continue;
+            }
             if(is_gear(&bag[cur])){ int n=scrap_of(bag[cur].rar); scrap+=n; char m[32]; scpy(m,"SCRAPPED: +"); ncat(m,n); scat(m," TECH SCRAP"); drop_at(cur); say(m); sfx(13); }
             else drop_at(cur);
             if(cur>=bag_n && cur) cur--; dirty=1; }
@@ -1234,7 +1265,10 @@ static void char_screen_(volatile u16 *pg){
             if(HIT(K_LEFT)){ st_spend(cur,pt_step,-1,st_add); dirty=1; }
             if(HIT(K_SEL)){ pt_step=(pt_step+1)%5; sfx(7); dirty=1; }
             if(HIT(K_B)){ for(int i=0;i<4;i++) if(st_add[i]){ s64 a=st_add[i]; st_spend(i,0,-1,st_add); (void)a; } dirty=1; } }
-        if(HIT(K_SEL) && page==1){ send_pet_to_sell(); dirty=1; }
+        if(HIT(K_SEL) && page==1 && !HIT(K_A) && !HIT(K_B)){
+            if(send_pet_to_sell(pg)) cur=bag_sel;
+            dirty=1;
+        }
         if(HIT(K_SEL) && page==7){ if(big_unlocked()){ oam_hide_all(); oam_flush(); size_screen(pg,0); hud_now(); } else scpy(menu_msg,"LOCKED: BEAT THE ANT KING FIRST"); dirty=1; }
         if(HIT(K_UP)||HIT(K_DOWN)||HIT(K_L)||HIT(K_R)) menu_msg[0]=0;
     }
@@ -1571,7 +1605,7 @@ static const char *const shop_ds[18]={"TAKE OFF FOR THE NEXT STAR","CRUMBS, POTI
 // ---------------------------------------------------------------- THE MARKET: supplies, gear, selling and buyback in one stall
 // Four tabs (L/R). Every row has a picture card (icon, name, rarity, what it does, how it compares to what you wear, what your gold will be).
 // Safety nets: nothing valuable sells without a YES, big buys ask first, a mistake can be bought back, and a new stock of gear costs gold.
-static Gear bz_bb[6]; static int bz_bbn=0;                                  // the last things you sold (buyback)
+static Gear bz_bb[6];                                  // the last things you sold (buyback)
 static const char *const bz_rar[4]={"COMMON","MAGIC","RARE","UNIQUE"};
 static const u8 bz_sico[6]={IC_HEART,IC_POTION,IC_POTION,IC_PLANT,IC_PLANT,IC_PLANET};
 static int bz_icon(const Gear *g){ switch(g->it){ case IT_THORN: return IC_SWORD; case IT_SHELL: return IC_SHELL; case IT_CHARM: return IC_STAR; case IT_POTION: return IC_POTION; case IT_BERRY: case IT_SEED: return IC_PLANT; case IT_CRUMB: return IC_HEART; case IT_WARP: return IC_PLANET; case IT_GEM: return IC_GEM; case IT_BOOK: return IC_BOOK; case IT_FISH: return IC_FISH; case IT_KEY: return IC_KEY; default: return IC_CHEST; } }
@@ -1589,7 +1623,7 @@ static int bz_sell(volatile u16 *pg, int s){                                    
     Gear g=bag[s]; int v=item_value(&g); char nm[40], l2[40]; gear_name(&g,nm); nm[24]=0;
     const char *why=bz_risky(&g);
     if(why){ scpy(l2,"SELL "); scat(l2,nm); l2[30]=0; if(!confirm(pg,why,l2)) return 0; }
-    bz_push(&g); gold+=v; drop_at(s); hud_now(); sfx(7);
+    bz_push(&g); gold=sadd(gold,v); drop_at(s); hud_now(); sfx(7);
     scpy(l2,"SOLD FOR "); ncat(l2,v); scat(l2,"G"); say(l2); return 1; }
 static void bazaar(volatile u16 *pg, int tab){
     static const char *const tn[4]={"SUPPLY","GEAR","SELL","BUYBACK"};
@@ -1633,7 +1667,7 @@ static void bazaar(volatile u16 *pg, int tab){
                 if(cg && cg->it && is_gear(cg)){ char dt[48]; int sc=delta_text(cg,dt); text(pg,16,110,"VS NOW:",U_SOFT,1); text(pg,60,110,dt,sc>0?C_GREEN:sc<0?C_RED:C_GREY,1); }
                 int price = tab==0 ? sup_cost[s] : tab==1 ? (stock[s].it?item_value(&stock[s])*2:0) : tab==2 ? item_value(&bag[s]) : bz_back_cost(&bz_bb[s]);
                 if(price){ char pb[32]; pb[0]=0;
-                    if(tab==2){ scpy(pb,"SELL FOR "); ncat(pb,price); scat(pb,"G"); text(pg,16,120,pb,C_GOLD,1); scpy(pb,"YOU WILL HAVE "); ncat(pb,gold+price); scat(pb,"G"); rtext(pg,224,120,pb,C_GREY); }
+                    if(tab==2){ scpy(pb,"SELL FOR "); ncat(pb,price); scat(pb,"G"); text(pg,16,120,pb,C_GOLD,1); scpy(pb,"YOU WILL HAVE "); ncat(pb,sadd(gold,price)); scat(pb,"G"); rtext(pg,224,120,pb,C_GREY); }
                     else { scpy(pb,"PRICE "); ncat(pb,price); scat(pb,"G"); text(pg,16,120,pb,price>gold?C_RED:C_GOLD,1);
                         if(price>gold){ scpy(pb,"NEED "); ncat(pb,price-gold); scat(pb," MORE"); rtext(pg,224,120,pb,C_RED); } else { scpy(pb,"LEFT "); ncat(pb,gold-price); scat(pb,"G"); rtext(pg,224,120,pb,C_GREY); } } } }
             if(menu_msg[0]) text(pg,16,130,menu_msg,C_GREEN,1);
@@ -1646,16 +1680,19 @@ static void bazaar(volatile u16 *pg, int tab){
         if(HIT(K_R)||HIT(K_RIGHT)){ tab=(tab+1)&3; menu_msg[0]=0; sfx(7); dirty=1; }
         if(HIT(K_L)||HIT(K_LEFT)){ tab=(tab+3)&3; menu_msg[0]=0; sfx(7); dirty=1; }
         if(HIT(K_B)){ menu_msg[0]=0; wait_release(); return; }
+        // Never apply this frame's old index/count to a different tab, or
+        // sell a second item underneath a simultaneous navigation press.
+        if((keys & ~keys_old) & (K_L|K_R|K_LEFT|K_RIGHT|K_UP|K_DOWN)) continue;
         if(HIT(K_SEL) && tab==1){                                                // a new stock, for gold
             if(gold<rr) say("NOT ENOUGH GOLD"); else if(confirm(pg,"BUY A NEW STOCK OF GEAR?","THE OLD STOCK IS GONE")){ gold-=rr; restock(); sfx(6); say("THE STALL HAS NEW GEAR"); hud_now(); }
             dirty=1; }
         if(HIT(K_SEL) && tab==2){                                                // every common piece of gear at once
-            int cnt=0, tot=0; for(int k=0;k<bag_n;k++) if(is_gear(&bag[k]) && bag[k].rar==R_NORMAL){ cnt++; tot+=item_value(&bag[k]); }
+            int cnt=0, tot=0; for(int k=0;k<bag_n;k++) if(bulk_eligible(&bag[k],0)){ cnt++; tot+=item_value(&bag[k]); }
             if(!cnt) say("NO COMMON GEAR TO SELL");
             else { char l1[40], l2[40]; scpy(l1,"SELL "); ncat(l1,cnt); scat(l1," COMMON ITEMS?"); scpy(l2,"FOR "); ncat(l2,tot); scat(l2,"G");
-                if(confirm(pg,l1,l2)){ for(int k=0;k<bag_n;){ if(is_gear(&bag[k]) && bag[k].rar==R_NORMAL){ Gear g=bag[k]; bz_push(&g); drop_at(k); } else k++; } gold+=tot; hud_now(); sfx(7); scpy(l1,"SOLD FOR "); ncat(l1,tot); scat(l1,"G"); say(l1); } }
+                if(confirm(pg,l1,l2)){ bulk_remove(0); gold=sadd(gold,tot); hud_now(); sfx(7); scpy(l1,"SOLD FOR "); ncat(l1,tot); scat(l1,"G"); say(l1); } }
             dirty=1; }
-        if(HIT(K_A) && n){
+        if(HIT(K_A) && !HIT(K_SEL) && n){
             if(tab==0){ int cost=sup_cost[s];
                 if(gold<cost) say("NOT ENOUGH GOLD");
                 else if(cost>=60 && cost*2>gold && !confirm(pg,"THAT IS MOST OF YOUR GOLD",sup_name[s])) { }

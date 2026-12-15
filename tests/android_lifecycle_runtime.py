@@ -215,6 +215,8 @@ static const char *g_cfgpath;
 static int saved_setting;
 static void pc_mp_reset_session(void) {}
 static void touch_release_all(void) {}
+static int pc_mouse_x,pc_mouse_y,pc_mouse_b,pc_mouse_wheel;
+static uint16_t pending_keys,pending_mouse,blocked_keys;
 static void cfg_defaults(void) { saved_setting=0; }
 static void cfg_load(void) { saved_setting=7; }
 """
@@ -224,7 +226,10 @@ int main(int argc,char **argv){
     FILE *f=fopen(g_cfgpath,"w");assert(f);fputs("settings saved on pause\n",f);assert(fclose(f)==0);
     /* Restart before the scheduled first tutorial draw. */
     g_first_run=1;g_help_first=0;
+    blocked_keys=pending_keys=pending_mouse=1023;pc_mouse_b=3;pc_mouse_wheel=2;kst[1]=1;
     plat_open(0,0);assert(g_first_run==1&&!g_help_first&&saved_setting==7);
+    assert(pc_mouse_x==-1 && pc_mouse_y==-1 && !pc_mouse_b && !pc_mouse_wheel);
+    assert(!blocked_keys && !pending_keys && !pending_mouse && !kst[1]);
     /* Restart while the unacknowledged tutorial is visible, more than once. */
     for(int i=0;i<2;i++){
         g_first_run=0;g_help_first=1;
@@ -241,7 +246,8 @@ int main(int argc,char **argv){
 with tempfile.TemporaryDirectory() as directory:
     path = Path(directory)
     source, executable = path / "tutorial_restart.c", path / "tutorial_restart"
-    source.write_text(startup_prefix + startup + "return 0;\n}\n" + startup_cases)
+    source.write_text(startup_prefix + function(sdl, "static void pointer_reset(void){")
+                      + function(sdl, "static void input_reset(void){") + startup + "return 0;\n}\n" + startup_cases)
     subprocess.run(["cc", "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
                     "-Wno-unused-parameter", "-fsanitize=undefined", "-fno-sanitize-recover=all",
                     str(source), "-o", str(executable)], check=True)

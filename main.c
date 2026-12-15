@@ -1655,7 +1655,7 @@ static void arrive_on_planet(void){      // after landing (or the autopilot): se
     if(hum_req){ hum_req=0; human_creator(VISPG,1); planet_hud(); save_game(); p_last=vbl_count; }       // a weird world just made you a humanoid: look in the mirror
 }
 static void pet_away_tick(void){
-    if(pet_away_t && --pet_away_t==0){ gold+=pet_sold_g; char b[40]; scpy(b,"BUDDY SOLD "); ncat(b,pet_sold_n); scat(b," THINGS: +"); ncat(b,pet_sold_g); scat(b,"G"); say(b); sfx(7); hud_now(); pet_x=px_; pet_y=py_; }
+    if(pet_away_t && --pet_away_t==0){ gold=sadd(gold,pet_sold_g); char b[40]; scpy(b,"BUDDY SOLD "); ncat(b,pet_sold_n); scat(b," THINGS: +"); ncat(b,pet_sold_g); scat(b,"G"); say(b); sfx(7); hud_now(); pet_x=px_; pet_y=py_; }
 }
 // plays until the player chooses QUIT TO TITLE
 static void run_game(void){

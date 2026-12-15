@@ -26,6 +26,10 @@ prefix=r"""
 #define AUDIO_TARGET 1200
 #define AUDIO_TRIM 8
 #define AUDIO_HIGH 4000
+typedef uint8_t Uint8;
+static unsigned rd_i,wr_i;
+static unsigned long underruns;
+static int16_t ring[RING*2];
 static int deny_sync,deny_rename;
 static int test_sync(int fd){if(deny_sync){errno=ENOSPC;return -1;}return fsync(fd);}
 static int test_rename(const char*a,const char*b){if(deny_rename){errno=EACCES;return -1;}return rename(a,b);}
@@ -33,6 +37,12 @@ static int test_rename(const char*a,const char*b){if(deny_rename){errno=EACCES;r
 #define rename test_rename
 """
 cases=r"""
+// Scalar reference from the earlier per-channel implementation.
+static int16_t audio_resample(const int16_t *src,int nominal,int count,int i,int ch){
+    int p=i*nominal,lo=p/count,hi=lo+1<nominal?lo+1:lo;
+    int a=src[lo*2+ch],b=src[hi*2+ch];
+    return (int16_t)(a+(b-a)*(p%count)/count);
+}
 static void expect(const char*p,const char*want){char b[64]={0};FILE*f=fopen(p,"r");assert(f);assert(fgets(b,sizeof b,f));assert(!strcmp(b,want));fclose(f);}
 static int replace_settings(const char*tmp,const char*dest,const char*content){FILE*f=fopen(tmp,"w");assert(f);fputs(content,f);return cfg_finish(f,tmp,dest);}
 int main(void){
@@ -48,6 +58,22 @@ int main(void){
         if(n){for(int i=0;i<n;i+=31){int a=audio_resample(src,nominal,n,i,0),b=audio_resample(src,nominal,n,i,1);assert(a==-b);assert(a>=-16000&&a<=16000);}}
         checks++;
     }
+    unsigned batches=0;
+    for(int k=0;k<1024;k++){src[2*k]=(int16_t)(k*7301u);src[2*k+1]=(int16_t)(k*6901u);}
+    for(int n=803;n<=804;n++)for(int size=n-8;size<=n+72;size++){
+        for(int k=0;k<5;k++){
+            unsigned at=(unsigned[]){0,RING-1,RING-37,RING-803,UINT32_MAX-101}[k];
+            int16_t got[1800];memset(got,0x44,sizeof got);
+            rd_i=at;wr_i=at+size;underruns=0;
+            audio_enqueue(ring,at,src,n,size);
+            audio_cb(0,(Uint8*)got,16*4);
+            audio_cb(0,(Uint8*)(got+32),(size-16+4)*4);
+            for(int i=0;i<size*2;i++)assert(got[i]==audio_resample(src,n,size,i/2,i%2));
+            for(int i=0;i<8;i++)assert(got[2*size+i]==0);
+            assert(underruns==4 && rd_i==wr_i);batches++;
+        }
+    }
+    printf("%u stereo buffers exactly match including ring wrap and silence padding PASS\n",batches);
     assert(replace_settings("settings.tmp","settings.ini","old\n"));
     deny_sync=1;assert(!replace_settings("settings.tmp","settings.ini","new\n"));expect("settings.ini","old\n");assert(access("settings.tmp",F_OK)!=0);
     deny_sync=0;deny_rename=1;assert(!replace_settings("settings.tmp","settings.ini","new\n"));expect("settings.ini","old\n");
@@ -57,6 +83,6 @@ int main(void){
 """
 with tempfile.TemporaryDirectory() as td:
     d=Path(td);c=d/"test.c";exe=d/"test"
-    c.write_text(prefix+func("static int audio_tick_samples(")+"\n"+func("static int audio_queue_samples(")+"\n"+func("static int16_t audio_resample(")+"\n"+func("static int cfg_finish(")+cases)
+    c.write_text(prefix+func("static int audio_tick_samples(")+"\n"+func("static int audio_queue_samples(")+"\n"+func("static void audio_enqueue(")+"\n"+func("static void audio_cb(")+"\n"+func("static int cfg_finish(")+cases)
     subprocess.run(["cc","-std=c11","-O1","-fsanitize=undefined","-fno-sanitize-recover=all",str(c),"-o",str(exe)],check=True)
     subprocess.run([str(exe)],cwd=d,check=True)

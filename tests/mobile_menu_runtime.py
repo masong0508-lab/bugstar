@@ -11,7 +11,7 @@ def func(mark):
 assert "ui_only=mobile_menu_only(with_overlay,g_touch,menu_open,ted_on,shot_pending);" in s
 p=func("static void present_game(int with_overlay){")
 assert p.index("if(!ui_only){") < p.index("tex_ensure(W,H,linear)") < p.index("pc_compose_native(pix,W,H,smooth)") < p.index("}else{")
-assert "mobile_menu_due(SDL_GetTicks64(),&next_menu_draw)" in s
+assert "mobile_menu_due(SDL_GetTicks64(),&next_menu_draw,&menu_active_until,menu_wake)" in s
 assert "rect_fill(0,0,w,h,0x080D20,255)" in s
 cases=r"""
 #include <assert.h>
@@ -21,16 +21,19 @@ int main(void){
     int overlay=!!(mask&1),touch=!!(mask&2),open=!!(mask&4),edit=!!(mask&8),capture=!!(mask&16);
     assert(mobile_menu_only(overlay,touch,open,edit,capture)==(mask==7));
   }
-  uint64_t next=0;
-  assert(mobile_menu_due(0,&next));assert(next==33);
-  for(uint64_t i=1;i<33;i++)assert(!mobile_menu_due(i,&next));
-  assert(mobile_menu_due(33,&next));assert(next==66);
-  assert(mobile_menu_due(1000,&next));assert(next==1033);
-  assert(!mobile_menu_due(1001,&next));
+  uint64_t next=0,active=0;
+  assert(mobile_menu_due(0,&next,&active,0));assert(next==33);
+  for(uint64_t i=1;i<33;i++)assert(!mobile_menu_due(i,&next,&active,0));
+  assert(mobile_menu_due(33,&next,&active,0));assert(next==66);
+  assert(mobile_menu_due(1000,&next,&active,0));assert(next==1033);
+  assert(!mobile_menu_due(1001,&next,&active,0));
   next=0;
   unsigned draws=0;
-  for(uint64_t i=0;i<10000;i++)draws+=mobile_menu_due(i,&next);
-  assert(draws==304);
+  for(uint64_t i=0;i<10000;i++)draws+=mobile_menu_due(i,&next,&active,0);
+  assert(draws==108);
+  assert(!mobile_menu_due(10000,&next,&active,0));
+  assert(mobile_menu_due(10000,&next,&active,1) && next==10033);
+  assert(mobile_menu_due(10001,&next,&active,1) && next==10034);
   printf("Mobile menu: 32 policy cases, %u draws in 10-second 1ms test PASS\n",draws);
 }
 """

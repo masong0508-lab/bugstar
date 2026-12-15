@@ -138,7 +138,7 @@ static void do_save(void){        // always saves, into the slot you are playing
     s->magic=0x53475542; s->ver=2;
     s->zone=zone; s->zone_cleared=zone_cleared; s->endless=endless; s->world_no=world_no; s->best_depth=best_depth; s->level=level;
     s->st[0]=st_str; s->st[1]=st_dex; s->st[2]=st_vit; s->st[3]=st_mag; s->stat_pts=stat_pts; s->hp=hearts; s->mp=mp; s->food=food; s->bugs=bugs_freed; s->fame=fame; s->portal=portal_depth; s->spell_sel=spell_sel;
-    s->xp=xp; s->gold=gold; s->galaxy_seed=galaxy_seed;
+    s->xp=xp; s->gold=saved_gold(); s->galaxy_seed=galaxy_seed;
     for(int i=0;i<6;i++) s->have_bug[i]=have_bug[i];
     memcpy(s->berry_map,berry_map,8); memcpy(s->seed_map,seed_map,6); memcpy(s->berry_known,berry_known,8); memcpy(s->seed_known,seed_known,6); { u32 m_=0x80000000u; for(int i=0;i<NSPELL;i++) if(spell_known[i]) m_|=1u<<i; memcpy(s->spell_known,&m_,4); }
     s->eq[0]=eqw; s->eq[1]=eqa; s->eq[2]=eqc; s->bag_n=bag_n; memcpy(s->bag,bag,sizeof(bag));
@@ -167,7 +167,7 @@ static int load_game(int apply){
     xp=s->xp; gold=s->gold; galaxy_seed=s->galaxy_seed; uni_load();
     for(int i=0;i<6;i++) have_bug[i]=s->have_bug[i];
     memcpy(berry_map,s->berry_map,8); memcpy(seed_map,s->seed_map,6); memcpy(berry_known,s->berry_known,8); memcpy(seed_known,s->seed_known,6); { u32 m_; memcpy(&m_,s->spell_known,4); for(int i=0;i<NSPELL;i++) spell_known[i]=0; if(m_>>31){ for(int i=0;i<NSPELL;i++) spell_known[i]=(m_>>i)&1; } else { for(int i=0;i<4;i++) spell_known[i]=s->spell_known[i]; } }
-    eqw=s->eq[0]; eqa=s->eq[1]; eqc=s->eq[2]; bag_n=s->bag_n; memcpy(bag,s->bag,sizeof(bag)); bag_sel=0;
+    eqw=s->eq[0]; eqa=s->eq[1]; eqc=s->eq[2]; bag_n=s->bag_n>BAGMAX?BAGMAX:s->bag_n; memcpy(bag,s->bag,sizeof(bag)); bag_sel=0; bz_bbn=0;
     q_type=s->q_type; q_need=s->q_need; q_have=s->q_have; q_floor=s->q_floor; q_done=s->q_done; q_gold=s->q_gold; q_fame=s->q_fame; q_zone=s->q_zone; q_world=s->q_world; memcpy(q_name,s->q_name,24);
     pet_form=s->pet_form; pet_form_t=s->pet_form_t; pet_maxhp=s->pet_maxhp; pet_hp=s->pet_hp; pet_away_t=0; pet_down_t=0;
     load_ext(); grind_load();
@@ -257,7 +257,7 @@ static int confirm(volatile u16 *pg, const char *l1, const char *l2){
     ctext(pg,120,80,l1,C_WHITE); if(l2) ctext(pg,120,89,l2,U_SOFT);
     { int w=ui_hints(pg,0,104,"A: YES  B: NO",C_WHITE,0); ui_hints(pg,120-w/2,104,"A: YES  B: NO",C_WHITE,1); }
     wait_release();
-    while(1){ vsync(); read_keys(); if(HIT(K_A)){ sfx(2); wait_release(); return 1; } if(HIT(K_B)){ wait_release(); return 0; } }
+    while(1){ vsync(); read_keys(); if(HIT(K_B)){ wait_release(); return 0; } if(HIT(K_A)){ sfx(2); wait_release(); return 1; } }
 }
 
 // ---------------------------------------------------------------- the slot cards

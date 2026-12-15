@@ -335,9 +335,12 @@ elif [ -n "$PC_WIN" ]; then   # Windows 32-bit cross build (llvm-mingw): 32-bit 
   SDLF="-DPC_SDL -D_WIN32_CROSS -I../platform/sdl2/include"; SDLL="-L$PC_WIN/lib -lmingw32 -lSDL2main -lSDL2 -mwindows -Wl,--disable-dynamicbase -Wl,--nxcompat -static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic"
   fi
 elif [ "${PC_SDL:-1}" != "0" ]; then
-  SDLF="-DPC_SDL -I../platform/sdl2/include -Wl,-rpath,\$ORIGIN/lib -Wl,-rpath,\$ORIGIN"
+  SDLF="-DPC_SDL -I../platform/sdl2/include"
   if [ -n "$SDL_LIB" ]; then SDLL="$SDL_LIB"; else SDLL=$(ldconfig -p 2>/dev/null | awk '/libSDL2-2.0.so.0 /{print $NF; exit}'); fi
   [ -z "$SDLL" ] && { echo "SDL2 runtime (libSDL2-2.0.so.0) not found: install it, set SDL_LIB=/path/to/libSDL2-2.0.so.0, or PC_SDL=0 for the headless build"; exit 1; }
+  # The portable library lives beside the installed executable. The final
+  # link command is separate from the compile commands above.
+  SDLL="$SDLL -Wl,-rpath,\$ORIGIN/lib"
 fi
 # the level cap: the PC build lets the character level go far past the GBA's 32-bit limit (the sim worker sets the final value)
 # newer GCC (14+, e.g. MSYS2 GCC 16) makes a call to an undeclared function an error: the game .inc files rely on the libc/libm/pc_plat declarations, so pull them in for every file

@@ -18,7 +18,7 @@ prefix=r"""
 typedef int SDL_FingerID;
 typedef struct { SDL_FingerID id; float x,y;int on;} TFing;
 static TFing tfing[10];
-static int g_touch=1,g_thide,ted_on,menu_open,g_bg,dw_=100,dh_=100,ted_drag,ted_pinch;
+static int g_touch=1,g_thide,ted_on,menu_open,g_bg,g_paused_focus,dw_=100,dh_=100,ted_drag,ted_pinch;
 static int buzz,editor,menu_taps;
 enum { SDL_FINGERDOWN=1,SDL_FINGERUP,SDL_FINGERMOTION };
 typedef struct {int type;struct {SDL_FingerID fingerId;float x,y;} tfinger;} SDL_Event;
@@ -49,6 +49,8 @@ int main(void){
     event(SDL_FINGERUP,2,.95f);assert(menu_taps==0);event(SDL_FINGERDOWN,3,.15f);assert(menu_taps==1);
     reset();event(SDL_FINGERDOWN,1,.05f);g_bg=1;assert(!touch_keys());
     reset();event(SDL_FINGERDOWN,1,.05f);g_thide=1;assert(!touch_keys());
+    reset();event(SDL_FINGERDOWN,1,.05f);g_paused_focus=1;event(SDL_FINGERUP,1,.05f);
+    g_paused_focus=0;assert(touch_keys()==0);
     reset();ted_on=1;event(SDL_FINGERDOWN,1,.05f);assert(editor==1&&!touch_keys());
     for(unsigned m=0;m<65536;m++){touch_pending=0;touch_latch((uint16_t)m);uint16_t x=touch_consume(0);assert(!(x&~0x3ff));assert((x&0x30)!=0x30&&(x&0xc0)!=0xc0);assert(!touch_consume(0));}
     puts("Touch input: short taps, multi-touch, held keys, cancellation, menu and 65536 masks PASS");
