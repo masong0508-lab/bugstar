@@ -1075,9 +1075,10 @@ static void use_index(int i){
 }
 static void use_item(void){ use_index(bag_sel); }
 static int sel_held=0, sel_used=0;
-static void bag_input(void){
+static void bag_input(int surface_combo){
     if(HELD(K_SEL)){                         // hold SELECT + L/R to pick a spell
         if(HIT(K_SEL)){ sel_held=1; sel_used=0; }
+        if(surface_combo) sel_used=1;  /* planet controls run before this Select latch */
         if(bag_n && (HIT(K_UP)||HIT(K_DOWN))){ sel_used=1; bag_sel=(bag_sel+(HIT(K_DOWN)?1:bag_n-1))%bag_n; hud_now(); }   // SELECT + up/down: pick an item
         if(scene!=0 && (HIT(K_L)||HIT(K_R))){ sel_used=1; for(int k=0;k<NSPELL;k++){ spell_sel=(spell_sel+(HIT(K_R)?1:NSPELL-1))%NSPELL; if(spell_ok(spell_sel)) break; }
             char b[32]; scpy(b,"SPELL: "); scat(b,spell_def[spell_sel].name); say(b); }

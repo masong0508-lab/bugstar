@@ -17,7 +17,7 @@ Open your ship's YOU tab > FIELD GUIDE for eight focused lessons: first expediti
 | A | Door, ship, cage, slug (the gold line at the top says what A will do) | Bite (hold A to keep biting). With nothing to bite: open cages, stairs, fish at water |
 | B | Use the picked item | Use the picked item |
 | L / R | Pick an item in your bag | Strafe left / right |
-| SELECT | Tap: switch between third person and first person. Hold SELECT + L/R: point the arrow at the door or your ship. Hold SELECT + LEFT/RIGHT (third person): turn the camera around your bug | Tap: cast your spell. Hold: up/down picks a bag item, L/R changes spell |
+| SELECT | Tap: switch between third person and first person. Hold SELECT and press L/R: previous/next available guide target (door, ship, or other local goals). Hold SELECT + LEFT/RIGHT (third person): turn the camera around your bug | Tap: cast your spell. Hold: up/down picks a bag item, L/R changes spell |
 | START | Pause screen (BUG, GEAR, MAGIC, QUEST, WORLD, FEATS, EXTRAS, MAP, SYSTEM). EXTRAS lists everything you can unlock: UNLOCKED or LOCKED, and what you need | Opens on the MAP |
 
 ## Debug and cheat menu

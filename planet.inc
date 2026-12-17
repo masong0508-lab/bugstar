@@ -750,13 +750,19 @@ static int surface_guide_target(int mode){
         default: return -1;
     }
 }
-static int surface_guide_next(int current){
+static int surface_guide_next(int current,int step){
     int mode=current>=0 && current<8 ? current : 0;
     for(int i=0;i<8;i++){
-        mode=(mode+1)%8;
+        mode=(mode+(step<0?7:1))&7;
         if(mode<3 || (mode==3 ? holding(TL_SCANNER) : surface_guide_target(mode)>=0)) return mode;
     }
     return 0;
+}
+/* Once A would really activate this target, the action hint takes over.
+   A closer unrelated object does not make the guide disappear. Race flags
+   retain their original three-cell handoff and never use the A hint. */
+static int surface_guide_arrow_visible(int target,int hinted,s32 distance,int racing){
+    return racing ? distance>0x30000 : target!=hinted && distance>=256;
 }
 // ---- the ore map: a small round-the-bug map of the ore veins, in the corner of the planet view (the MINIMAP option). Veins are coloured by their ore.
 // It costs nothing per screen column: the veins near you are listed once every half second, and each frame draws a 30x30 panel and at most OM_N dots.
@@ -800,14 +806,14 @@ static void planet_frame(void){
 #ifdef TEST_KLOG
     static u32 kl_last=0; int kl_on = kr_mode==1 && ks_state==1 && m7_on; if(kl_on){ klog[0]++; klog[n>4?4:n]+=1; klog[5]+=t_f0-kl_last; } kl_last=t_f0;
 #endif
-    int moved=0;
+    int moved=0, surface_combo=0;
     int th = HELD(K_LEFT) ? -16 : HELD(K_RIGHT) ? 16 : 0, tv = HELD(K_UP) ? -16 : HELD(K_DOWN) ? 16 : 0;
     if(kr_mode){ th=tv=0; }
-    else if(HELD(K_SEL) && form==FORM_HUMAN && (HIT(K_UP)||HIT(K_DOWN))){ sel_used=1;                       // a humanoid: SELECT + UP/DOWN picks the tool in your hand
+    else if(HELD(K_SEL) && form==FORM_HUMAN && (HIT(K_UP)||HIT(K_DOWN))){ surface_combo=1;                       // a humanoid: SELECT + UP/DOWN picks the tool in your hand
         if(!tools_owned) show_msg("NO TOOLS YET. BUY THEM AT A CITY MARKET");
         else { int d=HIT(K_UP)?NTOOL-1:1; do tool_held=(tool_held+d)%NTOOL; while(!((tools_owned>>tool_held)&1)); recalc(); char b[48]; scpy(b,"HOLDING: "); scat(b,tool_name[tool_held]); scat(b," ("); scat(b,tool_what[tool_held]); scat(b,")"); show_msg(b); sfx(2); } }
-    if(HELD(K_SEL) && !kr_mode){ if(!cam_fp){ int tr = HELD(K_LEFT) ? -16 : HELD(K_RIGHT) ? 16 : 0; if(tr){ sel_used=1; heading=(heading+tr*n*5/8)&1023; heading_rays(); } }    // third person: hold SELECT + LEFT/RIGHT to turn the camera
-        th=tv=0; if(HIT(K_L)||HIT(K_R)){ sel_used=1; arrow_ship=surface_guide_next(arrow_ship); scan_i=scan_t=-1;
+    if(HELD(K_SEL) && !kr_mode){ if(!cam_fp){ int tr = HELD(K_LEFT) ? -16 : HELD(K_RIGHT) ? 16 : 0; if(tr){ surface_combo=1; heading=(heading+tr*n*5/8)&1023; heading_rays(); } }    // third person: hold SELECT + LEFT/RIGHT to turn the camera
+        th=tv=0; if(HIT(K_L)||HIT(K_R)){ surface_combo=1; arrow_ship=surface_guide_next(arrow_ship,HIT(K_R)?1:-1); scan_i=scan_t=-1;
             if(arrow_ship==3){ int v=scan_vein(); if(v<0) show_msg("SCAN: NO VEIN ON THIS WORLD"); else { char b[44]; txt_copy(b,sizeof b,"SCAN: RICH VEIN: "); txt_append(b,sizeof b,ore_def[ore_of(po[v].x,po[v].y)].name); show_msg(b); } }
             else { static const char *const guide_names[8]={"ARROW: TO THE DOOR","ARROW: TO YOUR SHIP","ARROW: TO THE NEAREST RESOURCE","SCAN","ARROW: TO A CAGED FRIEND","ARROW: TO A DRONE OUTPOST","ARROW: TO A RELIC SHRINE","ARROW: TO THE ACTIVE LOCAL JOB"};
                 show_msg(arrow_ship==2 && surface_guide_target(2)<0 ? "NO RESOURCES HERE" : guide_names[arrow_ship]); }
@@ -926,7 +932,7 @@ static void planet_frame(void){
         }
     }
     { int tk=tk_take(&tk_plast,&tk_pacc,kr_mode?3:PT_BLANKS,2); tk_new=tk>0; while(tk-->0) planet_tick(); }     // (the clock: what counts time, not distance. It does not depend on how long a picture takes)
-    if(!kart_on) bag_input();
+    if(!kart_on) bag_input(surface_combo);
     if(HIT(K_START) && !kr_mode){ oam_hide_all(); oam_flush(); char_screen(VISPG); planet_hud(); msg_timer=0; p_last=vbl_count; if(kart_req){ kart_req=0; kart_menu(0); } return; }
     if(cast_flag>=0){ cam_fp^=1; planet_tables(); show_msg(cam_fp?"FIRST PERSON. SELECT: SWITCH VIEW":"THIRD PERSON. HOLD SELECT + LEFT/RIGHT: TURN"); sfx(2); }
     escape_flag=call_flag=blast_flag=0; cast_flag=-1;
@@ -1021,7 +1027,7 @@ sprites:;
       else if(opt_arrow || (opt_minimap && arrow_ship==3)) target=surface_guide_target(arrow_ship);
       if(opt_arrow && target>=0){
       PObj *t=&po[target]; s32 dx=wrapd(t->x-ppx), dy=wrapd(t->y-ppy);
-      if((dx<0?-dx:dx)+(dy<0?-dy:dy) > 0x30000){
+      if(surface_guide_arrow_visible(target,opt_hints?best:-1,(dx<0?-dx:dx)+(dy<0?-dy:dy),race_on)){
           s32 rx=((dx*hcs)>>8)-((dy*hsn)>>8), rz=((dx*hsn)>>8)+((dy*hcs)>>8);       // in camera space: right, and ahead
           s32 l=isqrt((u32)((rx>>8)*(rx>>8)+(rz>>8)*(rz>>8))); if(l<1) l=1;
           s32 ux=(rx>>8)*256/l, uy=-(rz>>8)*256/l;                                  // ahead points up the screen
