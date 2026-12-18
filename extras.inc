@@ -120,7 +120,7 @@ static int title_extras_(volatile u16 *pg, int cs){
                 text(pg,36,y+9,d1[i],U_SOFT,1); text(pg,36,y+17,open[i]?d2[i]:"BEAT THE ANT KING TO OPEN IT",open[i]?U_SOFT:C_GOLD,1); }
             rect(pg,20,108,200,1,U_RAISE);
             text(pg,22,112,"ONE BEATEN GAME OPENS THESE FOR EVERY SAVE.",C_GREY,1);
-            text(pg,22,121,"MORE UNLOCKS: START > EXTRAS IN A GAME.",C_GREY,1);
+            text(pg,22,121,"MORE UNLOCKS: FULL MENU > EXTRAS.",C_GREY,1);
             text(pg,22,134,"A: OPEN IT",C_CYAN,1); rtext(pg,218,134,"B: BACK",C_CYAN); }
         t++; vsync(); read_keys(); twinkle(pg,t);
         if(HIT(K_UP)||HIT(K_DOWN)){ sel^=1; dirty=1; sfx(7); }

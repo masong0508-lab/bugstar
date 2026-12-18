@@ -712,7 +712,7 @@ static const char *const gossip[NGOS]={"THE BEETLES HATE SIDESTEPS. JUST SAYING.
     "LOCALS GIVE GIFTS WHEN THEY LIKE YOU. NOT TOO MANY.","IF THE LOCALS HATE YOU, THEY HIDE THEIR GOODS.","THE KART CLUB PAYS FOR WINS, NOT FOR EFFORT.","A SCANNER FINDS THE RICH VEINS. THEY BLINK.",
     "WEIRD WORLDS CAN CHANGE YOU. SOMETIMES FOR GOOD.","THE SHRINE IN A WEIRD WORLD HIDES A RELIC.","FOSSILS TAKE A FEW DIGS. KEEP SWINGING.","PRICES SWING FROM TOWN TO TOWN. BUY LOW.",
     "DO NOT SELL THE LAST BERRY. YOU WILL WANT IT.","THE DROID KNOWS WHAT TO DO NEXT. ASK HIM.","THE KING BUILT HIS WALLS FROM OLD METAL.","THE ANT QUEEN KEPT A MAP. SO THEY SAY.",
-    "FULL HOLD? THE YARD CAN EXPAND YOUR SHIP.","THE SCAN SHOWS GRAVITY AND HEAT. READ IT.","FAME GIVES PERKS. START: FEATS AND EXTRAS.","A WARM CANTINA IS A FINE PLACE TO BE. STAY A WHILE."};
+    "FULL HOLD? THE YARD CAN EXPAND YOUR SHIP.","THE SCAN SHOWS GRAVITY AND HEAT. READ IT.","FAME GIVES PERKS. SEE FEATS IN FULL MENU.","A WARM CANTINA IS A FINE PLACE TO BE. STAY A WHILE."};
 EW static u32 gossip_seen;                                                                // the rumours you have already heard (not saved); when you have heard them all, they start again
 static const char *gossip_dir(s32 dx, s32 dy){                                           // which way from here: north is up the map (+y), east is +x
     s32 ax=dx<0?-dx:dx, ay=dy<0?-dy:dy; int n = ay*5 >= ax*2, e = ax*5 >= ay*2;           // a diagonal when both axes pull

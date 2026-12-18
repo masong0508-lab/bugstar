@@ -499,6 +499,9 @@ __attribute__((section(".iwram"), long_call, noinline)) static void bld_col(vola
                 else if(glass ? (u==6||u==7) : (u==7||u==8)) c2=118;                      // a mullion
                 else c2 = fr>=19 ? 117 : fr<11 ? 118 : 73; } }                            // the pane mirrors the sky toward its sill; dark reveal at the top
         col[yy*120]=c2|(c2<<8); } }
+/* Advance the exact wrapped star sequence without divisions in the frame loop. */
+static inline int surface_star_wrap(int v,int n){ return v>=n ? v-n : v; }
+static inline int surface_star_x(int hor){ return 17-hor+(hor>17?536:0); }
 IWRAM static void render_planet(volatile u16 *pg){
 
     s32 cb=cam_back(); s32 cam_x = ppx - ((hsn*cb)>>8), cam_y = ppy - ((hcs*cb)>>8);
@@ -539,7 +542,7 @@ IWRAM static void render_planet(volatile u16 *pg){
     }
     // a few stars in the sky
     { int hor=(heading*536)>>10;                                                                // they sit in the sky, so they slide round as you turn (88 of them round the whole sky, about 20 in view)
-      for(int k=0;k<88;k++){ int x=(((k*83+17-hor)%536)+536)%536; if(x>=120) continue; int y=19+((k*31+5)%50); if(y<ybin[x*8]) { int ix = ((frames>>3)+k)&7 ? 4 : 5; pg[y*120+x]=ix|(ix<<8); } } }
+      for(int k=0,x=surface_star_x(hor),sy=5;k<88;k++,x=surface_star_wrap(x+83,536),sy=surface_star_wrap(sy+31,50)){ int y=19+sy; if(x<120 && y<ybin[x*8]) { int ix = ((frames>>3)+k)&7 ? 4 : 5; pg[y*120+x]=ix|(ix<<8); } } }
 }
 
 // ---------------------------------------------------------------- the status bar, messages
@@ -764,6 +767,104 @@ static int surface_guide_next(int current,int step){
 static int surface_guide_arrow_visible(int target,int hinted,s32 distance,int racing){
     return racing ? distance>0x30000 : target!=hinted && distance>=256;
 }
+enum { CMD_RESUME,CMD_HEAL,CMD_BAG,CMD_CAST,CMD_SPELL,CMD_CAMERA,CMD_GUIDE,CMD_FULL,CMD_HELP };
+static const u8 cmd_surface[]={CMD_RESUME,CMD_HEAL,CMD_BAG,CMD_CAMERA,CMD_GUIDE,CMD_FULL,CMD_HELP};
+static const u8 cmd_dungeon[]={CMD_RESUME,CMD_HEAL,CMD_BAG,CMD_CAST,CMD_SPELL,CMD_FULL,CMD_HELP};
+static int cmd_ids[NSPELL>8?NSPELL:8], cmd_count;
+static const char *const cmd_targets[]={"DUNGEON DOOR","YOUR SHIP","NEAREST RESOURCE","RICH ORE VEIN","CAGED FRIEND","DRONE OUTPOST","RELIC SHRINE","ACTIVE LOCAL JOB"};
+
+static int command_health_slot(void){
+    for(int i=0;i<bag_n;i++) if(bag[i].it==IT_POTION && bag[i].sub==0) return i;
+    return -1;
+}
+static void command_row(int row,char *out,int *color){
+    static const char *const names[]={"RESUME","DRINK HEALTH POTION","OPEN BAG","CAST SELECTED SPELL","CHOOSE SPELL","SWITCH CAMERA","CHOOSE GUIDE TARGET","FULL MENU","HOW TO PLAY"};
+    int cmd=(scene==1?cmd_dungeon:cmd_surface)[row];
+    txt_copy(out,64,names[cmd]);
+    if(cmd==CMD_HEAL && command_health_slot()<0){txt_append(out,64," (NONE)");*color=C_DGREY;}
+}
+static void command_spell(int row,char *out,int *color){
+    int spell=cmd_ids[row];
+    txt_copy(out,64,spell_def[spell].name);
+    txt_append(out,64,"  ");txt_number(out,64,spell_def[spell].cost);txt_append(out,64," MP");
+    if(spell==spell_sel) *color=C_GOLD;
+}
+static void command_guide(int row,char *out,int *color){
+    int mode=cmd_ids[row];
+    txt_copy(out,64,cmd_targets[mode]);
+    if(mode==arrow_ship) *color=C_GOLD;
+}
+static void exploration_commands(volatile u16 *pg){
+    int dungeon=scene==1,selected=0,menuRow=0;
+    const u8 *commands=dungeon?cmd_dungeon:cmd_surface;
+    menu_msg[0]=0;
+    for(;;){
+    int row=list_pick(pg,dungeon?"DUNGEON COMMANDS":"SURFACE COMMANDS",7,command_row,&menuRow,"A:CHOOSE   B:RESUME");
+    if(row<0) return;
+    switch(commands[row]){
+    case CMD_HEAL: {
+        int potion=command_health_slot();
+        if(potion>=0) use_index(potion); else say("NO HEALTH POTIONS");
+        break;
+    }
+    case CMD_BAG: {
+        int old=pause_last[dungeon];
+        pause_last[dungeon]=1;
+        char_screen(pg);
+        pause_last[dungeon]=old;
+        break;
+    }
+    case CMD_CAST: cast_flag=spell_sel;break;
+    case CMD_SPELL:
+        cmd_count=0; selected=0;
+        for(int i=0;i<NSPELL;i++) if(spell_ok(i)){
+            if(i==spell_sel) selected=cmd_count;
+            cmd_ids[cmd_count++]=i;
+        }
+        if(cmd_count){
+            row=list_pick(pg,"CHOOSE SPELL",cmd_count,command_spell,&selected,"A:EQUIP   B:BACK");
+            if(row<0) continue;
+            spell_sel=cmd_ids[row];
+        }
+        break;
+    case CMD_CAMERA: cam_fp^=1;planet_tables();break;
+    case CMD_GUIDE:
+        cmd_count=0;selected=0;
+        for(int i=0;i<8;i++) if(surface_guide_target(i)>=0){
+            if(i==arrow_ship) selected=cmd_count;
+            cmd_ids[cmd_count++]=i;
+        }
+        if(cmd_count){
+            row=list_pick(pg,"GUIDE TARGET",cmd_count,command_guide,&selected,"A:TRACK   B:BACK");
+            if(row<0) continue;
+            arrow_ship=cmd_ids[row];scan_i=scan_t=-1;
+        }
+        break;
+    case CMD_FULL: char_screen(pg);break;
+    case CMD_HELP: help_screen(pg);break;
+    }
+    return;
+    }
+}
+/* Rounded-up Manhattan range of the same wrapped deltas as the gold arrow. */
+static int surface_guide_range(s32 dx,s32 dy){
+    return ((dx<0?-dx:dx)+(dy<0?-dy:dy)+0xffff)>>16;
+}
+static void surface_guide_chip(volatile u16 *pg,int best){
+    if(!opt_arrow || msg_timer || (opt_hints && best>=0) || race_on || kr_mode || FILM || (arrow_ship!=0 && arrow_ship!=1)) return;
+    int target=surface_guide_target(arrow_ship);
+    if(target<0) return;
+    char label[24];
+    if(target==best) txt_copy(label,sizeof label,arrow_ship?"A: BOARD SHIP":portal_depth?"A: USE PORTAL":"A: ENTER DUNGEON");
+    else {
+        txt_copy(label,sizeof label,arrow_ship?"SHIP  ":portal_depth?"PORTAL  ":"DUNGEON  ");
+        txt_number(label,sizeof label,surface_guide_range(wrapd(po[target].x-ppx),wrapd(po[target].y-ppy)));
+        txt_append(label,sizeof label," TILES");
+    }
+    int w=4*textlen(label)+8,x=236-w;
+    rect(pg,x,55,w,11,1);
+    stext(pg,x+4,58,label,C_GOLD);
+}
 // ---- the ore map: a small round-the-bug map of the ore veins, in the corner of the planet view (the MINIMAP option). Veins are coloured by their ore.
 // It costs nothing per screen column: the veins near you are listed once every half second, and each frame draws a 30x30 panel and at most OM_N dots.
 #define OM_N 40
@@ -806,14 +907,14 @@ static void planet_frame(void){
 #ifdef TEST_KLOG
     static u32 kl_last=0; int kl_on = kr_mode==1 && ks_state==1 && m7_on; if(kl_on){ klog[0]++; klog[n>4?4:n]+=1; klog[5]+=t_f0-kl_last; } kl_last=t_f0;
 #endif
-    int moved=0, surface_combo=0;
+    int moved=0, surface_combo=cam_fp?BAG_SURFACE_STRAFE:0;
     int th = HELD(K_LEFT) ? -16 : HELD(K_RIGHT) ? 16 : 0, tv = HELD(K_UP) ? -16 : HELD(K_DOWN) ? 16 : 0;
     if(kr_mode){ th=tv=0; }
-    else if(HELD(K_SEL) && form==FORM_HUMAN && (HIT(K_UP)||HIT(K_DOWN))){ surface_combo=1;                       // a humanoid: SELECT + UP/DOWN picks the tool in your hand
+    else if(HELD(K_SEL) && form==FORM_HUMAN && (HIT(K_UP)||HIT(K_DOWN))){ surface_combo|=BAG_SURFACE_TOOL;                        // a humanoid: SELECT + UP/DOWN picks the tool in your hand
         if(!tools_owned) show_msg("NO TOOLS YET. BUY THEM AT A CITY MARKET");
         else { int d=HIT(K_UP)?NTOOL-1:1; do tool_held=(tool_held+d)%NTOOL; while(!((tools_owned>>tool_held)&1)); recalc(); char b[48]; scpy(b,"HOLDING: "); scat(b,tool_name[tool_held]); scat(b," ("); scat(b,tool_what[tool_held]); scat(b,")"); show_msg(b); sfx(2); } }
-    if(HELD(K_SEL) && !kr_mode){ if(!cam_fp){ int tr = HELD(K_LEFT) ? -16 : HELD(K_RIGHT) ? 16 : 0; if(tr){ surface_combo=1; heading=(heading+tr*n*5/8)&1023; heading_rays(); } }    // third person: hold SELECT + LEFT/RIGHT to turn the camera
-        th=tv=0; if(HIT(K_L)||HIT(K_R)){ surface_combo=1; arrow_ship=surface_guide_next(arrow_ship,HIT(K_R)?1:-1); scan_i=scan_t=-1;
+    if(HELD(K_SEL) && !kr_mode){ if(!cam_fp){ int tr = HELD(K_LEFT) ? -16 : HELD(K_RIGHT) ? 16 : 0; if(tr){ surface_combo|=BAG_SURFACE_COMBO; heading=(heading+tr*n*5/8)&1023; heading_rays(); } }    // third person: hold SELECT + LEFT/RIGHT to turn the camera
+        th=tv=0; if(HIT(K_L)||HIT(K_R)){ surface_combo|=BAG_SURFACE_COMBO; arrow_ship=surface_guide_next(arrow_ship,HIT(K_R)?1:-1); scan_i=scan_t=-1;
             if(arrow_ship==3){ int v=scan_vein(); if(v<0) show_msg("SCAN: NO VEIN ON THIS WORLD"); else { char b[44]; txt_copy(b,sizeof b,"SCAN: RICH VEIN: "); txt_append(b,sizeof b,ore_def[ore_of(po[v].x,po[v].y)].name); show_msg(b); } }
             else { static const char *const guide_names[8]={"ARROW: TO THE DOOR","ARROW: TO YOUR SHIP","ARROW: TO THE NEAREST RESOURCE","SCAN","ARROW: TO A CAGED FRIEND","ARROW: TO A DRONE OUTPOST","ARROW: TO A RELIC SHRINE","ARROW: TO THE ACTIVE LOCAL JOB"};
                 show_msg(arrow_ship==2 && surface_guide_target(2)<0 ? "NO RESOURCES HERE" : guide_names[arrow_ship]); }
@@ -933,8 +1034,8 @@ static void planet_frame(void){
     }
     { int tk=tk_take(&tk_plast,&tk_pacc,kr_mode?3:PT_BLANKS,2); tk_new=tk>0; while(tk-->0) planet_tick(); }     // (the clock: what counts time, not distance. It does not depend on how long a picture takes)
     if(!kart_on) bag_input(surface_combo);
-    if(HIT(K_START) && !kr_mode){ oam_hide_all(); oam_flush(); char_screen(VISPG); planet_hud(); msg_timer=0; p_last=vbl_count; if(kart_req){ kart_req=0; kart_menu(0); } return; }
-    if(cast_flag>=0){ cam_fp^=1; planet_tables(); show_msg(cam_fp?"FIRST PERSON. SELECT: SWITCH VIEW":"THIRD PERSON. HOLD SELECT + LEFT/RIGHT: TURN"); sfx(2); }
+    if(HIT(K_START) && !kr_mode){ oam_hide_all(); oam_flush(); msg_timer=0; exploration_commands(VISPG); planet_hud(); p_last=vbl_count; if(kart_req){ kart_req=0; kart_menu(0); } return; }
+    if(cast_flag>=0){ cam_fp^=1; planet_tables(); show_msg(cam_fp?"FIRST PERSON. START: SWITCH CAMERA":"THIRD PERSON. HOLD SELECT + LEFT/RIGHT: TURN"); sfx(2); }
     escape_flag=call_flag=blast_flag=0; cast_flag=-1;
     if(hearts<=0){ hearts=maxh; food=60; int nolose=!opt_faintloss||opt_baby; if(!nolose) gold=sdiv(gold,2); if(!nolose && !opt_easy){ bag_n=0; bag_sel=0; } show_msg(nolose?"YOU FAINTED. NOTHING LOST. NAP TIME":opt_easy?"YOU FAINTED. HALF YOUR GOLD IS GONE":"YOU FAINTED. YOU LOST YOUR BAG"); planet_hud(); }
     if(msg_timer){ msg_timer-=n; if(msg_timer<0) msg_timer=0; }
@@ -1020,6 +1121,7 @@ sprites:;
         shadow_oam[slot].a0 = ((136-64+dy)&255) | (1<<8)|(1<<9); shadow_oam[slot].a1 = ((52-64)&511) | (28<<9) | (3<<14); shadow_oam[slot].a2 = T_JAW; slot++;
         shadow_oam[slot].a0 = ((136-64+dy)&255) | (1<<8)|(1<<9); shadow_oam[slot].a1 = ((188-64)&511) | (29<<9) | (3<<14); shadow_oam[slot].a2 = T_JAW; slot++; }
     }
+    if(!m7_on) surface_guide_chip(pg,best);
     // the guide arrow: it circles the bug (or sits at the top of the view) and points the short way to the door or the ship
     if(!kr_mode){
       int target=-1;

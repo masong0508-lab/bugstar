@@ -970,6 +970,18 @@ static void mine_hazard(void){                                                  
     if(fl_ev==FE_GAS){ if(shield_t){ say("YOUR SHIELD KEEPS THE GAS OUT"); } else { say("TOXIC GAS!"); hurt(dmg); } }
     else { if(moved_real){ say("A ROCK CRASHES BEHIND YOU"); sfx(11); } else { say("CAVE-IN! A ROCK FALLS ON YOU"); hurt(dmg*2); } }
 }
+/* Keep the main campaign's next dungeon step visible after dialogue expires. */
+static const char *dungeon_objective(int bottom,int living_boss,int seen_stairs){
+    if(bottom) return living_boss?"DEFEAT THE BOSS":"RETURN: STAIRS UP";
+    return seen_stairs?"STAIRS FOUND":"FIND DOWN STAIRS";
+}
+static void dungeon_objective_chip(volatile u16 *pg){
+    int bottom=depth_no>=zone_floors();
+    const char *label=dungeon_objective(bottom,bottom && boss_floor(),!bottom && stairs_seen());
+    int w=4*textlen(label)+8,x=236-w;
+    rect(pg,x,55,w,11,1);
+    stext(pg,x+4,58,label,C_GOLD);
+}
 static int dungeon_frame_(void);
 static int dungeon_frame(void){ u32 t=TMR(); ov_d(); int r=dungeon_frame_(); prof[5]=TMR()-t; return r; }
 static int dungeon_frame_(void){   // returns 1 to go back up, 2 when you faint, 3 when you warp out
@@ -979,7 +991,7 @@ static int dungeon_frame_(void){   // returns 1 to go back up, 2 when you faint,
     if(!skip_draw){ int f=frames; if((f&127)==0) dungeon_palette(); int fl=(sin_tab[(f*29)&255]+sin_tab[(f*47+80)&255])>>12;
       for(int i=0;i<8;i++){ int k=i+(fl>2?1:fl<-2?-1:0); if(k<0)k=0; if(k>7)k=7; BG_PAL[R_FLAME+i]=bg_pal[R_FLAME+k]; }
       for(int i=2;i<7;i++){ int k=i+((((f>>2)+i)&3)==0); BG_PAL[R_WATER+i]=bg_pal[R_WATER+(k>7?7:k)]; BG_PAL[R_CRYSTAL+i]=bg_pal[R_CRYSTAL+((((f>>3)+i*3)%5)==0 && i<6 ? i+1 : i)]; } }
-    if(HIT(K_START)){ oam_hide_all(); oam_flush(); char_screen(VISPG); dungeon_palette(); dungeon_hud_both(); }
+    if(HIT(K_START)){ oam_hide_all(); oam_flush(); exploration_commands(VISPG); dungeon_palette(); dungeon_hud_both(); }
     int kl=K_LEFT, kr=K_RIGHT, ku=K_UP, kd=K_DOWN, ksl=K_L, ksr=K_R;
     if(dizzy_t){ kl=K_RIGHT; kr=K_LEFT; ku=K_DOWN; kd=K_UP; ksl=K_R; ksr=K_L; }
     if(HELD(K_SEL)){ kl=kr=ku=kd=ksl=ksr=0; }          // SELECT held: d-pad and L/R pick items and spells instead
@@ -1302,6 +1314,7 @@ static int dungeon_frame_(void){   // returns 1 to go back up, 2 when you faint,
     else if(fish_state==2) text(pg,120-6*4,24,"PRESS A!",(frames&2)?C_RED:C_WHITE,2);
     else if(fish_state==3) text(pg,120-8*4,24,"HOLD A TO REEL",C_CYAN,2);
     else if(water_ahead(dirx,diry)){ char fb[24]; int p=pool_at(dirx,diry); int sk=pool_stock(p); scpy(fb,"A: FISH "); if(sk){ scat(fb,"("); ncat(fb,sk); scat(fb,")"); } else scat(fb,"(EMPTY)"); text(pg,120-textlen(fb)*4,24,fb,C_CYAN,2); }
+    if(opt_hints && !msg_timer && near_cage<0 && !lock_ahead && here!=D_UP && here!=D_DOWN && !endless && !base_mode && !forge_on && !fish_state) dungeon_objective_chip(pg);
     if(shield_t && (frames&16)){ for(int c=0;c<120;c+=6){ pg[18*120+c]=(R_CRYSTAL+6)|((R_CRYSTAL+6)<<8); pg[159*120+c]=(R_CRYSTAL+6)|((R_CRYSTAL+6)<<8); } }
     if(hurt_flash){ for(int y=18;y<22;y++) for(int x=0;x<120;x++) pg[y*120+x]=C_RED|(C_RED<<8); } }
     { u32 hs=hud_sig(); if(hs!=dhud_sig){ dhud_sig=hs; dungeon_hud(); } }                        // every frame: the top bar answers the same frame a number changes
@@ -1545,8 +1558,8 @@ __attribute__((noinline)) static void start_game(int cont){       // fades out, 
     new_planet(); planet_enter(); show_msg(cont ? "WELCOME BACK" : "");
     REG_DISPCNT &= ~(1<<4); page_back=0; planet_frame(); oam_hide_all(); oam_flush(); fade(0);      // the planet is on screen behind the first cards
     music(0);
-    if(!cont && !dbg.go){ static const char *const t[6]={"YOUR FRIENDS WERE TAKEN BELOW THE GARDEN.","SOMEWHERE UNDER THE GRASS, CAGES RATTLE.","YOU ARE SMALL. YOU ARE NOT HELPLESS.","FOLLOW THE YELLOW ARROW TO THE DOOR.","OPEN CAGES. BEAT THE BOSS BELOW.","THEN FLY TO THE NEXT STAR TO FIND THE REST."};
-        card(VISPG,"BUGSTAR",t,6); bolt_story(VISPG,0); planet_hud(); show_msg("THE GARDEN: FIND THE DOOR"); }
+    if(!cont && !dbg.go){ static const char *const t[3]={"YOUR FRIENDS ARE BELOW THE GARDEN.","FOLLOW THE GOLD ARROW. A OPENS THE DOOR.","START OPENS COMMANDS. A PICKS, B BACK."};
+        card(VISPG,"BUGSTAR",t,3); bolt_story(VISPG,0); planet_hud(); show_msg("THE GARDEN: FIND THE DOOR"); }
 #ifdef TEST_DUNGEON
     enter_dungeon_flag=1;
 #endif

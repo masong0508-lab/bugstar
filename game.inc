@@ -1074,18 +1074,19 @@ static void use_index(int i){
     drop_at(i); hud_now();
 }
 static void use_item(void){ use_index(bag_sel); }
+enum { BAG_SURFACE_COMBO=1, BAG_SURFACE_TOOL=2, BAG_SURFACE_STRAFE=4 };
 static int sel_held=0, sel_used=0;
 static void bag_input(int surface_combo){
     if(HELD(K_SEL)){                         // hold SELECT + L/R to pick a spell
         if(HIT(K_SEL)){ sel_held=1; sel_used=0; }
-        if(surface_combo) sel_used=1;  /* planet controls run before this Select latch */
-        if(bag_n && (HIT(K_UP)||HIT(K_DOWN))){ sel_used=1; bag_sel=(bag_sel+(HIT(K_DOWN)?1:bag_n-1))%bag_n; hud_now(); }   // SELECT + up/down: pick an item
+        if(surface_combo&(BAG_SURFACE_COMBO|BAG_SURFACE_TOOL)) sel_used=1;  /* planet controls run before this Select latch */
+        if(!(surface_combo&BAG_SURFACE_TOOL) && bag_n && (HIT(K_UP)||HIT(K_DOWN))){ sel_used=1; bag_sel=(bag_sel+(HIT(K_DOWN)?1:bag_n-1))%bag_n; hud_now(); }   // SELECT + up/down: pick an item
         if(scene!=0 && (HIT(K_L)||HIT(K_R))){ sel_used=1; for(int k=0;k<NSPELL;k++){ spell_sel=(spell_sel+(HIT(K_R)?1:NSPELL-1))%NSPELL; if(spell_ok(spell_sel)) break; }
             char b[32]; scpy(b,"SPELL: "); scat(b,spell_def[spell_sel].name); say(b); }
         return;
     }
     if(sel_held){ sel_held=0; if(!sel_used) cast_flag=spell_sel; }
-    if(scene==0){                            // on a planet L/R pick an item; in a dungeon they strafe
+    if(scene==0 && !(surface_combo&BAG_SURFACE_STRAFE)){   // L/R pick an item only in the surface chase camera
         if(HIT(K_L) && bag_n){ bag_sel=(bag_sel+bag_n-1)%bag_n; hud_now(); }
         if(HIT(K_R) && bag_n){ bag_sel=(bag_sel+1)%bag_n; hud_now(); }
     }
@@ -1131,7 +1132,7 @@ static void gain_xp(int n){ { long long q=(long long)n*xpx(); n = q>1000000000LL
         if(lv5) stat_pts=sadd(stat_pts,5);
         if(lv10){ stat_pts=sadd(stat_pts,10); earn(100+(int)(level>100000?100000:level)*10); }
         recalc(); hearts=maxh; mp=maxmp; pet_maxhp+=4; pet_hp=pet_maxhp;
-        char b[40]; scpy(b, lv10?"MILESTONE! LV " : lv5?"BONUS LEVEL! LV " : "LEVEL UP! LV "); ncat(b,level); scat(b,". START: SPEND POINTS");
+        char b[40]; scpy(b, lv10?"MILESTONE! LV " : lv5?"BONUS LEVEL! LV " : "LEVEL UP! LV "); ncat(b,level); scat(b,". SPEND POINTS IN BUG");
         { s64 q100=sdiv(level,100); if(q100>=1 && q100<=NBUD && q100*100==level){ scpy(b,"LV "); ncat(b,level); scat(b,"! NEW LADYBUG BUDDY"); } }          // a new Buddy every 100 levels
         say(b); sfx(6);
     }

@@ -33,6 +33,11 @@ static int ore_of(s32 x,s32 y){(void)y;ore_calls++;int v=(x>>16)&3;return v==3?-
 """
 checks=r"""
 int main(void){
+    assert(surface_guide_range(0,0)==0);
+    assert(surface_guide_range(0x10000,-0x10000)==2);
+    assert(surface_guide_range(-0x8000,0x8001)==2);
+    assert(surface_guide_range(-64*65536,-64*65536)==128);
+
     po[0]=(PObj){O_SHIP,1,0,0}; po[1]=(PObj){O_DOOR,1,0,0};
     po[2]=(PObj){O_CAGE,1,10<<16,0}; po[3]=(PObj){O_CAGE,1,127<<16,0};
     po[4]=(PObj){O_BASE,1,4<<16,0};po[5]=(PObj){O_SHRINE,1,5<<16,0};
@@ -103,6 +108,6 @@ assert "target=surface_guide_target(arrow_ship)" in src
 assert "if(opt_arrow && target>=0)" in src
 with tempfile.TemporaryDirectory() as td:
     c=Path(td)/"guide.c";exe=Path(td)/"guide"
-    c.write_text(prefix+state+"\n"+"\n".join(extract(m) for m in ("static s32 wrapd(","static int scan_vein(","static int scan_target(","static int surface_nearest(","static int surface_job_match(","static int surface_job_target(","static int surface_guide_target(","static int surface_guide_next(","static int surface_guide_arrow_visible("))+checks)
+    c.write_text(prefix+state+"\n"+"\n".join(extract(m) for m in ("static s32 wrapd(","static int scan_vein(","static int scan_target(","static int surface_nearest(","static int surface_job_match(","static int surface_job_target(","static int surface_guide_target(","static int surface_guide_next(","static int surface_guide_arrow_visible(","static int surface_guide_range("))+checks)
     subprocess.run(["cc","-std=c11","-O1","-Wall","-Wextra","-fsanitize=address,undefined","-fno-sanitize-recover=all","-fno-pie","-no-pie",str(c),"-o",str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
